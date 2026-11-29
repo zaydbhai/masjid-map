@@ -80,6 +80,16 @@ interface NominatimApi {
         @Header("User-Agent") userAgent: String = USER_AGENT
     ): List<NominatimResult>
 
+    @GET("reverse")
+    suspend fun reverseGeocode(
+        @Query("lat") lat: Double,
+        @Query("lon") lon: Double,
+        @Query("format") format: String = "jsonv2",
+        @Query("zoom") zoom: Int = 14,
+        @Query("addressdetails") addressDetails: Int = 1,
+        @Header("User-Agent") userAgent: String = USER_AGENT
+    ): NominatimResult
+
     companion object {
         const val USER_AGENT = "MasjidMapAndroid/1.0 (+https://openstreetmap.org)"
     }
@@ -121,6 +131,13 @@ interface PhotonApi {
         @Query("lat") lat: Double? = null,
         @Query("lon") lon: Double? = null,
         @Query("limit") limit: Int = 25
+    ): PhotonResponse
+
+    @GET("reverse")
+    suspend fun reverse(
+        @Query("lat") lat: Double,
+        @Query("lon") lon: Double,
+        @Query("limit") limit: Int = 1
     ): PhotonResponse
 }
 

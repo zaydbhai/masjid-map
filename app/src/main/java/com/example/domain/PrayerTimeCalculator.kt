@@ -5,6 +5,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.asin
@@ -574,5 +575,54 @@ object PrayerTimeCalculator {
         var v = h % 24.0
         if (v < 0) v += 24.0
         return v
+    }
+
+    fun computeSolarHorizonGeometry(
+        canvasWidth: Float,
+        canvasHeight: Float,
+        hPad: Float,
+        topPad: Float,
+        bottomPad: Float
+    ): SolarHorizonGeometry {
+        val safeW = canvasWidth.coerceAtLeast(hPad * 2f + 24f)
+        val safeH = canvasHeight.coerceAtLeast(topPad + bottomPad + 20f)
+        val horizonY = (safeH - bottomPad).coerceAtLeast(topPad + 16f)
+        val rx = ((safeW - hPad * 2f) / 2f).coerceAtLeast(12f)
+        val ry = (horizonY - topPad).coerceAtLeast(16f)
+        val centerX = safeW / 2f
+        return SolarHorizonGeometry(
+            left = centerX - rx,
+            top = horizonY - ry,
+            arcWidth = rx * 2f,
+            arcHeight = ry * 2f,
+            horizonY = horizonY,
+            centerX = centerX,
+            rx = rx,
+            ry = ry
+        )
+    }
+}
+
+data class SolarArcPoint(
+    val x: Float,
+    val y: Float
+)
+
+data class SolarHorizonGeometry(
+    val left: Float,
+    val top: Float,
+    val arcWidth: Float,
+    val arcHeight: Float,
+    val horizonY: Float,
+    val centerX: Float,
+    val rx: Float,
+    val ry: Float
+) {
+    fun pointAt(fraction: Float): SolarArcPoint {
+        val f = fraction.coerceIn(0f, 1f)
+        val angleRad = (1.0 - f) * PI
+        val x = centerX + (rx * cos(angleRad)).toFloat()
+        val y = horizonY - (ry * sin(angleRad)).toFloat()
+        return SolarArcPoint(x = x, y = y)
     }
 }

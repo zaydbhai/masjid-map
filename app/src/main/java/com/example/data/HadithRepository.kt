@@ -74,6 +74,22 @@ class HadithRepository(private val context: Context) {
         }
     }
 
+    suspend fun downloadAllBooksOffline(
+        onProgress: (completedBooks: Int, totalBooks: Int, currentBookTitle: String) -> Unit = { _, _, _ -> }
+    ): Int = withContext(Dispatchers.IO) {
+        val allBooks = HadithCatalog.top21Books
+        val total = allBooks.size
+        var done = 0
+        for (book in allBooks) {
+            if (!isBookOfflineReady(book)) {
+                downloadBookOffline(book)
+            }
+            done++
+            onProgress(done, total, book.titleEnglish)
+        }
+        getOfflineReadyBookIds().size
+    }
+
     suspend fun getHadithOfTheDay(): HadithEntry = withContext(Dispatchers.IO) {
         val dayKey = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
         val dailyCache = File(cacheDir, "daily_$dayKey.json")

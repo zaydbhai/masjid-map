@@ -9,11 +9,17 @@ import com.example.domain.SurahCatalog
 import com.example.domain.SurahContent
 import com.example.domain.SurahInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 
 class QuranRepository(private val context: Context) {
 
@@ -35,19 +41,57 @@ class QuranRepository(private val context: Context) {
     ): SurahContent = withContext(Dispatchers.IO) {
         val surah = SurahCatalog.byNumber(surahNumber)
 
-        val arabicMap = fetchEditionChapter(
-            edition = arabicEdition,
-            chapter = surah.number,
-            expectedAyahCount = surah.ayahCount,
-            requireArabicScript = true
+        val fallbackFatihahArabic = mapOf(
+            1 to "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ",
+            2 to "الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ",
+            3 to "الرَّحْمَٰنِ الرَّحِيمِ",
+            4 to "مَالِكِ يَوْمِ الدِّينِ",
+            5 to "إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِينُ",
+            6 to "اهْدِنَا الصِّرَاطَ الْمُسْتَقِيمَ",
+            7 to "صِرَاطَ الَّذِينَ أَنْعَمْتَ عَلَيْهِمْ غَيْرِ الْمَغْضُوبِ عَلَيْهِمْ وَلَا الضَّالِّينَ"
+        )
+        val fallbackFatihahEnglish = mapOf(
+            1 to "In the name of Allah, the Entirely Merciful, the Especially Merciful.",
+            2 to "[All] praise is [due] to Allah, Lord of the worlds -",
+            3 to "The Entirely Merciful, the Especially Merciful,",
+            4 to "Sovereign of the Day of Recompense.",
+            5 to "It is You we worship and You we ask for help.",
+            6 to "Guide us to the straight path -",
+            7 to "The path of those upon whom You have bestowed favor, not of those who have evoked [Your] anger or of those who are astray."
         )
 
-        val englishMap = fetchEditionChapter(
-            edition = translation.editionId,
-            chapter = surah.number,
-            expectedAyahCount = surah.ayahCount,
-            requireArabicScript = false
-        )
+        var usedOfflineFallback = false
+        val arabicMap = try {
+            fetchEditionChapter(
+                edition = arabicEdition,
+                chapter = surah.number,
+                expectedAyahCount = surah.ayahCount,
+                requireArabicScript = true
+            )
+        } catch (t: Throwable) {
+            if (surah.number == 1) {
+                usedOfflineFallback = true
+                fallbackFatihahArabic
+            } else {
+                throw t
+            }
+        }
+
+        val englishMap = try {
+            fetchEditionChapter(
+                edition = translation.editionId,
+                chapter = surah.number,
+                expectedAyahCount = surah.ayahCount,
+                requireArabicScript = false
+            )
+        } catch (t: Throwable) {
+            if (surah.number == 1) {
+                usedOfflineFallback = true
+                fallbackFatihahEnglish
+            } else {
+                throw t
+            }
+        }
 
         val verses = (1..surah.ayahCount).map { verseNum ->
             QuranVerse(
@@ -66,7 +110,11 @@ class QuranRepository(private val context: Context) {
             translation = translation,
             verses = verses,
             verifiedIntegrity = verified,
-            sourceLabel = "Uthmani Hafs · GitHub fawazahmed0/quran-api"
+            sourceLabel = if (usedOfflineFallback) {
+                "Uthmani Hafs · Offline Al-Fatihah Starter"
+            } else {
+                "Uthmani Hafs · GitHub fawazahmed0/quran-api"
+            }
         )
     }
 
@@ -433,6 +481,17 @@ class QuranRepository(private val context: Context) {
 
     // ---- Offline Tafsir Commentary Repository ----
 
+    fun getFullyCachedTranslationIds(): Set<String> =
+        QuranTranslationOption.entries
+            .filter { getCachedSurahNumbers(it.editionId).size >= 114 }
+            .map { it.editionId }
+            .toSet()
+
+    fun getCachedTafsirSurahsById(): Map<String, Int> =
+        QuranTafsirOption.entries.associate { edition ->
+            edition.id to getCachedTafsirSurahNumbers(edition).size
+        }
+
     fun getCachedTafsirSurahNumbers(edition: QuranTafsirOption): Set<Int> {
         if (!tafsirCacheDir.exists()) return emptySet()
         val cached = HashSet<Int>()
@@ -533,16 +592,23 @@ class QuranRepository(private val context: Context) {
         if (!networkMonitor.isCurrentlyOnline() && getCachedTafsirSurahNumbers(edition).size < 114) {
             throw IllegalStateException("Offline: Connect to the internet to download ${edition.shortLabel} Tafsir.")
         }
-        var done = 0
-        for (surah in SurahCatalog.surahs) {
-            val cacheFile = File(tafsirCacheDir, "${edition.id}_${surah.number}.json")
-            if (!cacheFile.exists() || cacheFile.length() <= 12L) {
-                loadTafsirSurah(surah.number, edition)
-            }
-            done++
-            if (done % 2 == 0 || done == 114) {
-                onProgress(done, 114)
-            }
+        val completed = AtomicInteger(0)
+        val semaphore = Semaphore(6)
+        coroutineScope {
+            SurahCatalog.surahs.map { surah ->
+                async {
+                    semaphore.withPermit {
+                        val cacheFile = File(tafsirCacheDir, "${edition.id}_${surah.number}.json")
+                        if (!cacheFile.exists() || cacheFile.length() <= 12L) {
+                            loadTafsirSurah(surah.number, edition)
+                        }
+                        val done = completed.incrementAndGet()
+                        if (done % 2 == 0 || done == 114) {
+                            onProgress(done, 114)
+                        }
+                    }
+                }
+            }.awaitAll()
         }
         getCachedTafsirSurahNumbers(edition).size
     }

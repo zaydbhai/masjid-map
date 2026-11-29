@@ -95,6 +95,11 @@ class QuranAudioPlayer(private val context: Context) {
         }.map { it.id }.toSet()
     }
 
+    fun getCachedAudioSurahsCountByReciterId(): Map<String, Int> =
+        QuranReciterOption.entries.associate { reciter ->
+            reciter.id to getFullAudioCachedSurahNumbers(reciter).size
+        }
+
     fun getReciterCacheSizeBytes(reciter: QuranReciterOption): Long {
         val dir = File(audioCacheRoot, reciter.id)
         if (!dir.exists()) return 0L
@@ -191,6 +196,22 @@ class QuranAudioPlayer(private val context: Context) {
         var doneSurahs = 0
         for (surahNum in targets) {
             val info = SurahCatalog.byNumber(surahNum)
+            if (!isSurahAudioComplete(reciter, info.number, info.ayahCount)) {
+                downloadSurahAudioOffline(reciter, info.number, info.ayahCount) { _, _ -> }
+            }
+            doneSurahs++
+            onProgress(doneSurahs, total, info.nameEnglish)
+        }
+        doneSurahs
+    }
+
+    suspend fun downloadFullReciterAudioOffline(
+        reciter: QuranReciterOption,
+        onProgress: (completedSurahs: Int, totalSurahs: Int, currentSurahName: String) -> Unit
+    ): Int = withContext(Dispatchers.IO) {
+        val total = SurahCatalog.surahs.size
+        var doneSurahs = 0
+        for (info in SurahCatalog.surahs) {
             if (!isSurahAudioComplete(reciter, info.number, info.ayahCount)) {
                 downloadSurahAudioOffline(reciter, info.number, info.ayahCount) { _, _ -> }
             }
@@ -305,13 +326,16 @@ class QuranAudioPlayer(private val context: Context) {
         stop()
     }
 
+    fun setVolumeDuck(ducked: Boolean) {
+        val vol = if (ducked) 0.25f else 1.0f
+        runCatching { mediaPlayer?.setVolume(vol, vol) }
+    }
+
     private fun applySpeed(mp: MediaPlayer, speed: Float) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            runCatching {
-                val params = mp.playbackParams
-                params.speed = speed.coerceIn(0.5f, 2.0f)
-                mp.playbackParams = params
-            }
+        runCatching {
+            val params = mp.playbackParams
+            params.speed = speed.coerceIn(0.5f, 2.0f)
+            mp.playbackParams = params
         }
     }
 

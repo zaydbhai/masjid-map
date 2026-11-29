@@ -2,6 +2,7 @@ package com.example.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -19,6 +20,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,6 +49,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -64,13 +70,16 @@ import com.example.domain.HadithBookInfo
 import com.example.domain.HadithChapter
 import com.example.domain.HadithEntry
 import com.example.domain.HadithSearchHit
+import com.example.ui.components.walkthroughTarget
 import com.example.ui.theme.LocalReadingTypography
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HadithScreen(
     onOpenSettings: () -> Unit,
     onOpenAdhkar: () -> Unit,
     hadithViewModel: HadithViewModel = viewModel(),
+    activeWalkthroughStepId: String? = null,
     modifier: Modifier = Modifier
 ) {
     val state by hadithViewModel.uiState.collectAsStateWithLifecycle()
@@ -96,6 +105,24 @@ fun HadithScreen(
         val selectedChapter = state.selectedChapter
 
         if (selectedBook == null) {
+            val hadithListState = rememberLazyListState()
+            val adhkarRequester = remember { BringIntoViewRequester() }
+            val savedRequester = remember { BringIntoViewRequester() }
+            val categoriesRequester = remember { BringIntoViewRequester() }
+
+            LaunchedEffect(activeWalkthroughStepId) {
+                when (activeWalkthroughStepId) {
+                    "hadith_book_search_input", "hadith_essential_pack_button", "hadith_first_book_card" -> {
+                        if (state.books.isNotEmpty()) {
+                            hadithListState.animateScrollToItem(0)
+                        }
+                    }
+                    "hadith_open_adhkar_chip" -> adhkarRequester.bringIntoView()
+                    "hadith_saved_chip" -> savedRequester.bringIntoView()
+                    "hadith_categories_group" -> categoriesRequester.bringIntoView()
+                }
+            }
+
             // Level 1: Top 21 Hadith Books Library
             Column(
                 modifier = Modifier
@@ -126,7 +153,9 @@ fun HadithScreen(
                             onClick = { hadithViewModel.downloadEssentialHadithPack() },
                             enabled = !state.isDownloadingEssentialPack,
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("hadith_essential_pack_button")
+                            modifier = Modifier
+                                .walkthroughTarget("hadith_essential_pack_button")
+                                .testTag("hadith_essential_pack_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.CloudDownload,
@@ -166,6 +195,7 @@ fun HadithScreen(
                     shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .walkthroughTarget("hadith_book_search_input")
                         .testTag("hadith_book_search_input")
                 )
 
@@ -186,7 +216,10 @@ fun HadithScreen(
                             )
                         },
                         label = { Text("Adhkar & Tasbeeh") },
-                        modifier = Modifier.testTag("hadith_open_adhkar_chip")
+                        modifier = Modifier
+                            .bringIntoViewRequester(adhkarRequester)
+                            .walkthroughTarget("hadith_open_adhkar_chip")
+                            .testTag("hadith_open_adhkar_chip")
                     )
                     FilterChip(
                         selected = state.showSavedBookmarks,
@@ -199,20 +232,31 @@ fun HadithScreen(
                             )
                         },
                         label = { Text("Saved (${state.bookmarkedHadiths.size})") },
-                        modifier = Modifier.testTag("hadith_saved_chip")
+                        modifier = Modifier
+                            .bringIntoViewRequester(savedRequester)
+                            .walkthroughTarget("hadith_saved_chip")
+                            .testTag("hadith_saved_chip")
                     )
-                    HadithBookCategory.entries.forEach { category ->
-                        FilterChip(
-                            selected = !state.showSavedBookmarks && category == state.selectedCategory,
-                            onClick = { hadithViewModel.selectCategory(category) },
-                            label = { Text(category.displayName) },
-                            modifier = Modifier.testTag("hadith_cat_${category.name}")
-                        )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .bringIntoViewRequester(categoriesRequester)
+                            .walkthroughTarget("hadith_categories_group")
+                    ) {
+                        HadithBookCategory.entries.forEach { category ->
+                            FilterChip(
+                                selected = !state.showSavedBookmarks && category == state.selectedCategory,
+                                onClick = { hadithViewModel.selectCategory(category) },
+                                label = { Text(category.displayName) },
+                                modifier = Modifier.testTag("hadith_cat_${category.name}")
+                            )
+                        }
                     }
                 }
             }
 
             LazyColumn(
+                state = hadithListState,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("hadith_books_list"),
@@ -272,7 +316,7 @@ fun HadithScreen(
                         }
                     }
 
-                    items(state.books, key = { it.id }) { book ->
+                    itemsIndexed(state.books, key = { _, book -> book.id }) { index, book ->
                         HadithBookCard(
                             book = book,
                             isOfflineReady = state.offlineReadyBookIds.contains(book.id),
@@ -280,7 +324,8 @@ fun HadithScreen(
                             borderColor = borderColor,
                             arabicFontFamily = reading.arabicFontFamily,
                             onDownloadOffline = { hadithViewModel.downloadBookOffline(book) },
-                            onClick = { hadithViewModel.openBook(book) }
+                            onClick = { hadithViewModel.openBook(book) },
+                            modifier = if (index == 0) Modifier.walkthroughTarget("hadith_first_book_card") else Modifier
                         )
                     }
                 }
@@ -489,13 +534,14 @@ private fun HadithBookCard(
     borderColor: Color,
     arabicFontFamily: androidx.compose.ui.text.font.FontFamily,
     onDownloadOffline: () -> Unit,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .widthIn(max = 600.dp)
             .clip(RoundedCornerShape(20.dp))

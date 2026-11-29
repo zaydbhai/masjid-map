@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,6 +58,7 @@ import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.outlined.Mosque
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -65,10 +69,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -87,16 +93,17 @@ import com.example.domain.GeoFormatters
 import com.example.domain.HadithEntry
 import com.example.domain.IslamicCalendar
 import com.example.domain.Masjid
+import com.example.domain.OfflineDownloadEstimator
 import com.example.domain.PrayerLogStatus
 import com.example.domain.PrayerName
+import com.example.domain.PrayerTimeCalculator
 import com.example.domain.SolarHorizonState
 import com.example.domain.SurahCatalog
+import com.example.ui.components.walkthroughTarget
 import com.example.ui.theme.LocalReadingTypography
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     state: MasjidMapUiState,
@@ -121,6 +128,7 @@ fun HomeScreen(
     onShiftPrayerDate: (Int) -> Unit,
     onResetPrayerDate: () -> Unit,
     onNavigateTab: (MainTab) -> Unit,
+    activeWalkthroughStepId: String? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -142,11 +150,25 @@ fun HomeScreen(
         state.masjids.filter { state.favoriteMasjidIds.contains(it.id) }
     }
 
+    val scrollState = rememberScrollState()
+    val salahRecordRequester = remember { BringIntoViewRequester() }
+    val quickDockRequester = remember { BringIntoViewRequester() }
+    val solarHorizonRequester = remember { BringIntoViewRequester() }
+
+    LaunchedEffect(activeWalkthroughStepId) {
+        when (activeWalkthroughStepId) {
+            "prayer_hero", "download_all", "settings_button" -> scrollState.animateScrollTo(0)
+            "salah_record" -> salahRecordRequester.bringIntoView()
+            "quick_dock" -> quickDockRequester.bringIntoView()
+            "solar_horizon" -> solarHorizonRequester.bringIntoView()
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(20.dp)
@@ -224,17 +246,59 @@ fun HomeScreen(
                         }
                     }
 
-                    IconButton(
-                        onClick = onOpenOfflineSheet,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("home_offline_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.CloudDownload,
-                            contentDescription = "Offline Downloads & Maps",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+                    if (!state.offlineLibraryStatus.isEverythingDownloaded) {
+                        val remainingMb = OfflineDownloadEstimator.estimateTotalAllRemainingMb(state.offlineLibraryStatus)
+                        val sizeLabel = OfflineDownloadEstimator.formatSizeLabel(remainingMb)
+                        IconButton(
+                            onClick = onOpenOfflineSheet,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .walkthroughTarget("download_all")
+                                .testTag("home_download_all_button")
+                        ) {
+                            if (state.isDownloadingOfflineBatch) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    CircularProgressIndicator(
+                                        progress = { state.offlineBatchProgressFraction.coerceIn(0f, 1f) },
+                                        modifier = Modifier.size(28.dp),
+                                        strokeWidth = 2.5.dp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = "${(state.offlineBatchProgressFraction * 100).toInt()}%",
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            } else {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CloudDownload,
+                                        contentDescription = "Download offline library ($sizeLabel)",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Text(
+                                        text = sizeLabel,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontSize = 8.5.sp,
+                                            lineHeight = 9.sp,
+                                            fontFeatureSettings = "tnum"
+                                        ),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     IconButton(
@@ -254,6 +318,7 @@ fun HomeScreen(
                         onClick = onOpenSettings,
                         modifier = Modifier
                             .size(48.dp)
+                            .walkthroughTarget("settings_button")
                             .testTag("home_settings_button")
                     ) {
                         Icon(
@@ -381,6 +446,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 600.dp)
+                .walkthroughTarget("prayer_hero")
                 .testTag("home_prayer_hero_card")
         ) {
             Column(
@@ -630,12 +696,150 @@ fun HomeScreen(
             }
         }
 
-        // Solar Horizon Arc & Prohibited/Makruh Nafl Prayer Windows Card
-        SolarHorizonAndProhibitedWindowsCard(
-            horizon = state.homeSolarHorizon,
-            isTodaySelected = isTodaySelected,
-            borderColor = borderColor
-        )
+        // Daily Salah & Night Windows Card (Calm hairline card, placed above Home Masjid & Quick Dock)
+        val todayLog = state.worshipTrackerState.todayLog
+        val nightWindows = state.nightWorshipWindows
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            border = BorderStroke(1.dp, borderColor),
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 600.dp)
+                .bringIntoViewRequester(salahRecordRequester)
+                .walkthroughTarget("salah_record")
+                .clip(RoundedCornerShape(20.dp))
+                .clickable(onClick = onOpenWorship)
+                .testTag("home_worship_summary_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Today's Salah (${todayLog.completedPrayersCount}/5)",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.LocalFireDepartment,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "${state.worshipTrackerState.currentStreakDays}d · Open ›",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DailyWorshipLog.trackedPrayers.forEach { prayer ->
+                        val status = todayLog.prayerStatuses[prayer] ?: PrayerLogStatus.UNLOGGED
+                        val bg = when (status) {
+                            PrayerLogStatus.IN_MASJID -> MaterialTheme.colorScheme.primary
+                            PrayerLogStatus.ON_TIME -> MaterialTheme.colorScheme.primaryContainer
+                            PrayerLogStatus.LATE -> MaterialTheme.colorScheme.secondaryContainer
+                            PrayerLogStatus.QADA -> MaterialTheme.colorScheme.tertiaryContainer
+                            PrayerLogStatus.UNLOGGED -> MaterialTheme.colorScheme.surfaceContainerLow
+                        }
+                        val fg = when (status) {
+                            PrayerLogStatus.IN_MASJID -> MaterialTheme.colorScheme.onPrimary
+                            PrayerLogStatus.ON_TIME -> MaterialTheme.colorScheme.onPrimaryContainer
+                            PrayerLogStatus.LATE -> MaterialTheme.colorScheme.onSecondaryContainer
+                            PrayerLogStatus.QADA -> MaterialTheme.colorScheme.onTertiaryContainer
+                            PrayerLogStatus.UNLOGGED -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = bg,
+                            border = if (status == PrayerLogStatus.UNLOGGED) {
+                                BorderStroke(1.dp, borderColor)
+                            } else {
+                                null
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onQuickCyclePrayer(prayer) }
+                                .testTag("home_salah_chip_${prayer.name.lowercase()}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = when (status) {
+                                        PrayerLogStatus.IN_MASJID -> Icons.Outlined.Mosque
+                                        PrayerLogStatus.UNLOGGED -> Icons.Filled.RadioButtonUnchecked
+                                        else -> Icons.Filled.CheckCircle
+                                    },
+                                    contentDescription = "${prayer.displayName}: ${status.displayName}",
+                                    tint = fg,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = prayer.displayName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = fg,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = status.shortLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    color = fg.copy(alpha = 0.85f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = borderColor.copy(alpha = 0.6f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Suhoor ends ${nightWindows.suhoorEndsFormatted}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Tahajjud ${nightWindows.lastThirdStartFormatted}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
 
         // Pinned Home Masjid Commute & Iqamah Card
         state.homeMasjid?.let { homeMasjid ->
@@ -823,7 +1027,9 @@ fun HomeScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 600.dp),
+                .widthIn(max = 600.dp)
+                .bringIntoViewRequester(quickDockRequester)
+                .walkthroughTarget("quick_dock"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
@@ -893,148 +1099,15 @@ fun HomeScreen(
             }
         }
 
-        // Daily Salah & Night Windows Card (Calm hairline card, clean spacing)
-        val todayLog = state.worshipTrackerState.todayLog
-        val nightWindows = state.nightWorshipWindows
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            border = BorderStroke(1.dp, borderColor),
+        // Solar Horizon Arc & Prohibited/Makruh Nafl Prayer Windows Card (Swapped below Quick Dock)
+        SolarHorizonAndProhibitedWindowsCard(
+            horizon = state.homeSolarHorizon,
+            isTodaySelected = isTodaySelected,
+            borderColor = borderColor,
             modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 600.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .clickable(onClick = onOpenWorship)
-                .testTag("home_worship_summary_card")
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Today's Salah (${todayLog.completedPrayersCount}/5)",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.LocalFireDepartment,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "${state.worshipTrackerState.currentStreakDays}d · Open ›",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    DailyWorshipLog.trackedPrayers.forEach { prayer ->
-                        val status = todayLog.prayerStatuses[prayer] ?: PrayerLogStatus.UNLOGGED
-                        val bg = when (status) {
-                            PrayerLogStatus.IN_MASJID -> MaterialTheme.colorScheme.primary
-                            PrayerLogStatus.ON_TIME -> MaterialTheme.colorScheme.primaryContainer
-                            PrayerLogStatus.LATE -> MaterialTheme.colorScheme.secondaryContainer
-                            PrayerLogStatus.QADA -> MaterialTheme.colorScheme.tertiaryContainer
-                            PrayerLogStatus.UNLOGGED -> MaterialTheme.colorScheme.surfaceContainerLow
-                        }
-                        val fg = when (status) {
-                            PrayerLogStatus.IN_MASJID -> MaterialTheme.colorScheme.onPrimary
-                            PrayerLogStatus.ON_TIME -> MaterialTheme.colorScheme.onPrimaryContainer
-                            PrayerLogStatus.LATE -> MaterialTheme.colorScheme.onSecondaryContainer
-                            PrayerLogStatus.QADA -> MaterialTheme.colorScheme.onTertiaryContainer
-                            PrayerLogStatus.UNLOGGED -> MaterialTheme.colorScheme.onSurfaceVariant
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = bg,
-                            border = if (status == PrayerLogStatus.UNLOGGED) {
-                                BorderStroke(1.dp, borderColor)
-                            } else {
-                                null
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onQuickCyclePrayer(prayer) }
-                                .testTag("home_salah_chip_${prayer.name.lowercase()}")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(vertical = 10.dp, horizontal = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = when (status) {
-                                        PrayerLogStatus.IN_MASJID -> Icons.Outlined.Mosque
-                                        PrayerLogStatus.UNLOGGED -> Icons.Filled.RadioButtonUnchecked
-                                        else -> Icons.Filled.CheckCircle
-                                    },
-                                    contentDescription = "${prayer.displayName}: ${status.displayName}",
-                                    tint = fg,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = prayer.displayName,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = fg,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = status.shortLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontSize = 10.sp,
-                                    color = fg.copy(alpha = 0.85f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-
-                HorizontalDivider(color = borderColor.copy(alpha = 0.6f))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Suhoor ends ${nightWindows.suhoorEndsFormatted}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "Tahajjud ${nightWindows.lastThirdStartFormatted}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-            }
-        }
+                .bringIntoViewRequester(solarHorizonRequester)
+                .walkthroughTarget("solar_horizon")
+        )
 
         // Continue Reading Qur'an Card
         Surface(
@@ -1426,7 +1499,8 @@ private fun formatHmsCountdown(millis: Long): String {
 private fun SolarHorizonAndProhibitedWindowsCard(
     horizon: SolarHorizonState,
     isTodaySelected: Boolean,
-    borderColor: Color
+    borderColor: Color,
+    modifier: Modifier = Modifier
 ) {
     val activeWindow = horizon.activeWindow
     val primaryColor = MaterialTheme.colorScheme.primary
@@ -1442,7 +1516,7 @@ private fun SolarHorizonAndProhibitedWindowsCard(
             width = if (activeWindow != null) 1.5.dp else 1.dp,
             color = if (activeWindow != null) cautionColor.copy(alpha = 0.6f) else borderColor
         ),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .widthIn(max = 600.dp)
             .testTag("home_solar_horizon_card")
@@ -1501,73 +1575,102 @@ private fun SolarHorizonAndProhibitedWindowsCard(
                 }
             }
 
-            // Custom Canvas Solar Horizon Arc highlighting Tulu', Zawal, and Ghuroob zones
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(66.dp)
-            ) {
-                val hPad = 24.dp.toPx()
-                val arcWidth = (size.width - hPad * 2f).coerceAtLeast(40f)
-                val arcRadius = arcWidth / 2f
-                val horizonY = size.height - 10.dp.toPx()
-                val topLeft = Offset(hPad, horizonY - arcRadius)
-                val arcSize = Size(arcWidth, arcRadius * 2f)
+            // Custom Canvas Solar Horizon Arc scaled safely within its vertical bounds (no top clipping)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(96.dp)
+                        .clipToBounds()
+                ) {
+                    val hPad = 24.dp.toPx()
+                    val topPad = 16.dp.toPx()
+                    val bottomPad = 14.dp.toPx()
+                    val geom = PrayerTimeCalculator.computeSolarHorizonGeometry(
+                        canvasWidth = size.width,
+                        canvasHeight = size.height,
+                        hPad = hPad,
+                        topPad = topPad,
+                        bottomPad = bottomPad
+                    )
+                    val topLeft = Offset(geom.left, geom.top)
+                    val arcSize = Size(geom.arcWidth, geom.arcHeight)
 
-                // Horizon baseline
-                drawLine(
-                    color = trackColor,
-                    start = Offset(8.dp.toPx(), horizonY),
-                    end = Offset(size.width - 8.dp.toPx(), horizonY),
-                    strokeWidth = 1.5.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
+                    // Horizon baseline
+                    drawLine(
+                        color = trackColor,
+                        start = Offset(10.dp.toPx(), geom.horizonY),
+                        end = Offset(size.width - 10.dp.toPx(), geom.horizonY),
+                        strokeWidth = 1.5.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
 
-                // Full daylight arc (180° -> 0°)
-                drawArc(
-                    color = trackColor,
-                    startAngle = 180f,
-                    sweepAngle = 180f,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
-                )
-
-                // Prohibited/Makruh arc segments (Tulu', Zawal, Ghuroob)
-                horizon.windows.forEach { w ->
-                    val startAngle = 180f + w.startFractionOfDaylight * 180f
-                    val sweep = ((w.endFractionOfDaylight - w.startFractionOfDaylight) * 180f)
-                        .coerceAtLeast(6f)
+                    // Full daylight arc (180° -> 0°)
                     drawArc(
-                        color = cautionColor.copy(alpha = 0.72f),
-                        startAngle = startAngle,
-                        sweepAngle = sweep,
+                        color = trackColor,
+                        startAngle = 180f,
+                        sweepAngle = 180f,
                         useCenter = false,
                         topLeft = topLeft,
                         size = arcSize,
-                        style = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Round)
+                        style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
                     )
+
+                    // Prohibited/Makruh arc segments (Tulu', Zawal, Ghuroob)
+                    horizon.windows.forEach { w ->
+                        val startAngle = 180f + w.startFractionOfDaylight * 180f
+                        val sweep = ((w.endFractionOfDaylight - w.startFractionOfDaylight) * 180f)
+                            .coerceAtLeast(6f)
+                        drawArc(
+                            color = cautionColor.copy(alpha = 0.78f),
+                            startAngle = startAngle,
+                            sweepAngle = sweep,
+                            useCenter = false,
+                            topLeft = topLeft,
+                            size = arcSize,
+                            style = Stroke(width = 5.5.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
+
+                    // Sun dot position along the bounded elliptical arc
+                    if (horizon.isDaytime) {
+                        val pt = geom.pointAt(horizon.sunFraction)
+                        drawCircle(
+                            color = secondaryContainer,
+                            radius = 10.dp.toPx(),
+                            center = Offset(pt.x, pt.y)
+                        )
+                        drawCircle(
+                            color = if (activeWindow != null) cautionColor else primaryColor,
+                            radius = 5.5.dp.toPx(),
+                            center = Offset(pt.x, pt.y)
+                        )
+                    }
                 }
 
-                // Sun dot position along the arc (angle theta from PI -> 0)
-                if (horizon.isDaytime) {
-                    val f = horizon.sunFraction.coerceIn(0f, 1f)
-                    val angleRad = (1.0 - f) * PI
-                    val centerX = size.width / 2f
-                    val sunX = centerX + (arcRadius * cos(angleRad)).toFloat()
-                    val sunY = horizonY - (arcRadius * sin(angleRad)).toFloat()
-
-                    drawCircle(
-                        color = secondaryContainer,
-                        radius = 10.dp.toPx(),
-                        center = Offset(sunX, sunY)
-                    )
-                    drawCircle(
-                        color = if (activeWindow != null) cautionColor else primaryColor,
-                        radius = 5.5.dp.toPx(),
-                        center = Offset(sunX, sunY)
-                    )
+                if (horizon.windows.size >= 3) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Sunrise ${horizon.windows[0].startFormatted}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = onSurfaceVariant
+                        )
+                        Text(
+                            text = "Zenith ${horizon.windows[1].endFormatted}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = onSurfaceVariant
+                        )
+                        Text(
+                            text = "Sunset ${horizon.windows[2].endFormatted}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = onSurfaceVariant
+                        )
+                    }
                 }
             }
 
@@ -1641,5 +1744,7 @@ fun shareHadith(context: Context, hadith: HadithEntry) {
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, text)
     }
-    context.startActivity(Intent.createChooser(intent, "Share Hadith"))
+    runCatching {
+        context.startActivity(Intent.createChooser(intent, "Share Hadith"))
+    }
 }

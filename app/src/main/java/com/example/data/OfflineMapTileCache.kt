@@ -36,7 +36,7 @@ object OfflineMapTileCache {
         val osmdroidBase = File(app.filesDir, "osmdroid").apply { mkdirs() }
         val osmdroidCache = File(app.cacheDir, "osmdroid").apply { mkdirs() }
         Configuration.getInstance().apply {
-            userAgentValue = "${app.packageName}/1.0"
+            userAgentValue = "MasjidMapAndroid/1.0 (${app.packageName})"
             osmdroidBasePath = osmdroidBase
             osmdroidTileCache = osmdroidCache
             tileFileSystemCacheMaxBytes = 250L * 1024L * 1024L
@@ -134,7 +134,7 @@ object OfflineMapTileCache {
                                     runCatching {
                                         val req = Request.Builder()
                                             .url(url)
-                                            .header("User-Agent", "${context.packageName}/1.0 (Android)")
+                                            .header("User-Agent", "MasjidMapAndroid/1.0 (${context.packageName})")
                                             .build()
                                         NetworkClients.okHttpClient.newCall(req).execute().use { resp ->
                                             if (resp.isSuccessful) {
@@ -173,6 +173,16 @@ object OfflineMapTileCache {
         )
     }
 
+    private fun areaReadyFlagFile(context: Context): File =
+        File(File(context.applicationContext.filesDir, "masjid_cache").apply { mkdirs() }, "area_pack_ready.flag")
+
+    fun markAreaOfflineSaved(context: Context) {
+        runCatching { areaReadyFlagFile(context).writeText(System.currentTimeMillis().toString()) }
+    }
+
+    fun isAreaOfflineSaved(context: Context): Boolean =
+        areaReadyFlagFile(context).exists() && getTileCacheSizeBytes(context) > 0L
+
     fun getTileCacheSizeBytes(context: Context): Long {
         val dir = File(context.cacheDir, "osmdroid")
         if (!dir.exists()) return 0L
@@ -182,6 +192,7 @@ object OfflineMapTileCache {
     fun clearTileCache(context: Context) {
         runCatching {
             File(context.cacheDir, "osmdroid").deleteRecursively()
+            areaReadyFlagFile(context).delete()
         }
     }
 

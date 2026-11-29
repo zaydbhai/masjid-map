@@ -24,11 +24,36 @@ val DmSans = FontFamily(
     Font(R.font.dm_sans, FontWeight.Bold)
 )
 
-val AmiriFontFamily = FontFamily(Font(R.font.amiri, FontWeight.Normal))
-val ScheherazadeFontFamily = FontFamily(Font(R.font.scheherazade_new, FontWeight.Normal))
-val NotoNaskhArabicFontFamily = FontFamily(Font(R.font.noto_naskh_arabic, FontWeight.Normal))
-val MerriweatherFontFamily = FontFamily(Font(R.font.merriweather, FontWeight.Normal))
-val InterFontFamily = FontFamily(Font(R.font.inter, FontWeight.Normal))
+val AmiriFontFamily = FontFamily(
+    Font(R.font.amiri, FontWeight.Normal),
+    Font(R.font.amiri, FontWeight.Medium),
+    Font(R.font.amiri, FontWeight.SemiBold),
+    Font(R.font.amiri, FontWeight.Bold)
+)
+val ScheherazadeFontFamily = FontFamily(
+    Font(R.font.scheherazade_new, FontWeight.Normal),
+    Font(R.font.scheherazade_new, FontWeight.Medium),
+    Font(R.font.scheherazade_new, FontWeight.SemiBold),
+    Font(R.font.scheherazade_new, FontWeight.Bold)
+)
+val NotoNaskhArabicFontFamily = FontFamily(
+    Font(R.font.noto_naskh_arabic, FontWeight.Normal),
+    Font(R.font.noto_naskh_arabic, FontWeight.Medium),
+    Font(R.font.noto_naskh_arabic, FontWeight.SemiBold),
+    Font(R.font.noto_naskh_arabic, FontWeight.Bold)
+)
+val MerriweatherFontFamily = FontFamily(
+    Font(R.font.merriweather, FontWeight.Normal),
+    Font(R.font.merriweather, FontWeight.Medium),
+    Font(R.font.merriweather, FontWeight.SemiBold),
+    Font(R.font.merriweather, FontWeight.Bold)
+)
+val InterFontFamily = FontFamily(
+    Font(R.font.inter, FontWeight.Normal),
+    Font(R.font.inter, FontWeight.Medium),
+    Font(R.font.inter, FontWeight.SemiBold),
+    Font(R.font.inter, FontWeight.Bold)
+)
 
 fun arabicFontFamilyFor(option: ArabicFontOption): FontFamily = when (option) {
     ArabicFontOption.AMIRI -> AmiriFontFamily

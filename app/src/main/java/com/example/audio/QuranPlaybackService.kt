@@ -70,13 +70,24 @@ class QuranPlaybackService : Service() {
         }
 
         val snap = playbackController.snapshot.value
+        val notification = buildMediaNotification(snap)
         if (snap.playingSurah == null || snap.playingAyah == null) {
+            runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                    )
+                } else {
+                    startForeground(NOTIFICATION_ID, notification)
+                }
+            }
             stopSelfSafely()
             return START_NOT_STICKY
         }
 
         updateMediaSession(snap)
-        val notification = buildMediaNotification(snap)
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -236,12 +247,7 @@ class QuranPlaybackService : Service() {
 
     private fun stopSelfSafely() {
         runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-            } else {
-                @Suppress("DEPRECATION")
-                stopForeground(true)
-            }
+            stopForeground(STOP_FOREGROUND_REMOVE)
         }
         stopSelf()
     }

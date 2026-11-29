@@ -735,4 +735,165 @@ class PrayerTimeCalculatorTest {
         val roundTrip = com.example.domain.QuranTafsirFormatter.parseTafsirChapterJson(serialized)
         assertEquals(parsedQc, roundTrip)
     }
+
+    @Test
+    fun offlineDownloadEstimatorDefaultsAllAndHidesOnceComplete() {
+        val emptyStatus = com.example.domain.OfflineLibraryStatus()
+        assertEquals(false, emptyStatus.isEverythingDownloaded)
+
+        val defaultSelection = com.example.domain.OfflineDownloadSelection()
+        assertTrue(defaultSelection.includeAreaMap)
+        assertTrue(defaultSelection.includeQuranText)
+        assertTrue(defaultSelection.includeHadithBooks)
+        assertTrue(defaultSelection.includeAdhanAlerts)
+        assertEquals(
+            com.example.domain.QuranTafsirOption.entries.size,
+            defaultSelection.selectedTafsirIds.size
+        )
+        assertEquals(
+            com.example.domain.QuranReciterOption.entries.size,
+            defaultSelection.selectedReciterIds.size
+        )
+
+        val totalAllMb = com.example.domain.OfflineDownloadEstimator.estimateTotalAllRemainingMb(emptyStatus)
+        assertTrue("Expected full offline estimate > 2000 MB, got $totalAllMb", totalAllMb > 2000.0)
+        assertEquals("2.2 GB", com.example.domain.OfflineDownloadEstimator.formatSizeLabel(2222.0))
+        assertEquals("52 MB", com.example.domain.OfflineDownloadEstimator.formatSizeLabel(52.0))
+        assertEquals("4.5 MB", com.example.domain.OfflineDownloadEstimator.formatSizeLabel(4.5))
+
+        val tafsirsOnly = com.example.domain.OfflineDownloadSelection(
+            includeAreaMap = false,
+            includeQuranText = false,
+            selectedReciterIds = emptySet(),
+            includeHadithBooks = false,
+            includeAdhanAlerts = false
+        )
+        assertEquals(52.0, com.example.domain.OfflineDownloadEstimator.estimateRemainingMb(emptyStatus, tafsirsOnly), 0.1)
+
+        val completeStatus = com.example.domain.OfflineLibraryStatus(
+            areaSaved = true,
+            cachedQuranEditionsCount = com.example.domain.QuranTranslationOption.entries.size,
+            cachedTafsirSurahsById = com.example.domain.QuranTafsirOption.entries.associate { it.id to 114 },
+            cachedAudioSurahsByReciterId = com.example.domain.QuranReciterOption.entries.associate { it.id to 114 },
+            cachedHadithBookIds = com.example.domain.HadithCatalog.top21Books.map { it.id }.toSet(),
+            cachedAdhanCount = com.example.domain.PrayerAlertSound.entries.count { it.isAdhanAudio }
+        )
+        assertTrue(completeStatus.isEverythingDownloaded)
+        assertEquals(0.0, com.example.domain.OfflineDownloadEstimator.estimateTotalAllRemainingMb(completeStatus), 0.01)
+        assertEquals(false, defaultSelection.hasPendingItems(completeStatus))
+    }
+
+    @Test
+    fun locationLabelsDetectPlaceholdersAndFormatReadablePlaces() {
+        assertTrue(com.example.data.LocationProvider.isPlaceholderLocationLabel("Your Current Location"))
+        assertTrue(com.example.data.LocationProvider.isPlaceholderLocationLabel("Saved Location"))
+        assertTrue(com.example.data.LocationProvider.isPlaceholderLocationLabel("Default (Enable GPS for local times)"))
+        assertEquals(false, com.example.data.LocationProvider.isPlaceholderLocationLabel("Mission District, San Francisco"))
+
+        assertEquals(
+            "Clifton, Karachi",
+            com.example.data.LocationProvider.formatResolvedPlaceLabel(
+                neighborhood = "Clifton",
+                city = "Karachi",
+                region = "Sindh",
+                country = "Pakistan",
+                fallbackDisplayName = null
+            )
+        )
+        assertEquals(
+            "San Francisco, California",
+            com.example.data.LocationProvider.formatResolvedPlaceLabel(
+                neighborhood = null,
+                city = "San Francisco",
+                region = "California",
+                country = "United States",
+                fallbackDisplayName = null
+            )
+        )
+        assertEquals(
+            "37.77° N, 122.42° W",
+            com.example.data.LocationProvider.formatCoordinatesLabel(LatLngPoint(37.7749, -122.4194))
+        )
+    }
+
+    @Test
+    fun solarHorizonGeometryFitsCleanlyInsideCanvasAcrossAspectRatios() {
+        val sizes = listOf(
+            320f to 160f,
+            720f to 220f,
+            1080f to 240f
+        )
+        for ((w, h) in sizes) {
+            val hPad = 48f
+            val topPad = 32f
+            val bottomPad = 28f
+            val geom = PrayerTimeCalculator.computeSolarHorizonGeometry(
+                canvasWidth = w,
+                canvasHeight = h,
+                hPad = hPad,
+                topPad = topPad,
+                bottomPad = bottomPad
+            )
+            assertTrue("Arc top clipped at width=$w height=$h: top=${geom.top}", geom.top >= topPad - 0.5f)
+            assertTrue("Horizon exceeds bottom at width=$w height=$h", geom.horizonY <= h - bottomPad + 0.5f)
+
+            for (step in 0..20) {
+                val frac = step / 20f
+                val pt = geom.pointAt(frac)
+                assertTrue("Sun x out of bounds: ${pt.x}", pt.x in hPad - 1f..(w - hPad + 1f))
+                assertTrue("Sun y clipped above canvas: ${pt.y}", pt.y in (topPad - 1f)..(geom.horizonY + 1f))
+            }
+        }
+    }
+
+    @Test
+    fun walkthroughCatalogAndArabicFontOptionsAreComplete() {
+        com.example.ui.MainTab.entries.forEach { tab ->
+            val slides = com.example.ui.components.WalkthroughCatalog.slidesFor(tab)
+            assertEquals("Expected 3 slides for $tab", 3, slides.size)
+            assertTrue(
+                slides.all {
+                    it.kicker.isNotBlank() &&
+                        it.title.isNotBlank() &&
+                        it.description.isNotBlank() &&
+                        it.highlights.isNotEmpty()
+                }
+            )
+
+            val allSteps = com.example.ui.components.WalkthroughCatalog.stepsFor(
+                tab = tab,
+                isEverythingDownloaded = false
+            )
+            assertTrue("Expected at least 6 walkthrough steps for $tab", allSteps.size >= 6)
+            assertEquals(allSteps.size, allSteps.map { it.id }.distinct().size)
+            assertTrue(allSteps.all { it.title.isNotBlank() && it.description.isNotBlank() && it.badge.isNotBlank() })
+        }
+
+        val homeCompleteSteps = com.example.ui.components.WalkthroughCatalog.stepsFor(
+            tab = com.example.ui.MainTab.HOME,
+            isEverythingDownloaded = true
+        )
+        assertTrue(homeCompleteSteps.none { it.id == "download_all" })
+
+        val masjidsCompleteSteps = com.example.ui.components.WalkthroughCatalog.stepsFor(
+            tab = com.example.ui.MainTab.MASJIDS,
+            isEverythingDownloaded = true
+        )
+        assertTrue(masjidsCompleteSteps.none { it.id == "masjids_save_offline_chip" })
+
+        val quranIds = com.example.ui.components.WalkthroughCatalog.quranSteps.map { it.id }.toSet()
+        assertTrue(quranIds.contains("quran_tajwid_toggle"))
+        assertTrue(quranIds.contains("tafsir_ayah_1"))
+        assertTrue(quranIds.contains("quran_reader_top_actions"))
+        assertTrue(quranIds.contains("quran_reader_audio_bar"))
+        assertTrue(quranIds.contains("quran_verse_arabic_1"))
+
+        val fonts = com.example.domain.ArabicFontOption.entries
+        assertEquals(3, fonts.size)
+        fonts.forEach { font ->
+            val family = com.example.ui.theme.arabicFontFamilyFor(font)
+            assertTrue(family != androidx.compose.ui.text.font.FontFamily.Default)
+        }
+        assertEquals(3, com.example.ui.OnboardingStage.entries.size)
+    }
 }

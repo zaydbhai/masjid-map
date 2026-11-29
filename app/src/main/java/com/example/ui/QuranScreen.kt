@@ -7,6 +7,7 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -27,6 +28,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,6 +61,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.Bedtime
 import com.example.ui.components.TappableTajwidArabicText
+import com.example.ui.components.walkthroughTarget
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -119,6 +123,7 @@ import java.util.Locale
 fun QuranScreen(
     onOpenSettings: () -> Unit,
     quranViewModel: QuranViewModel = viewModel(),
+    activeWalkthroughStepId: String? = null,
     modifier: Modifier = Modifier
 ) {
     val state by quranViewModel.uiState.collectAsStateWithLifecycle()
@@ -211,11 +216,16 @@ fun QuranScreen(
                             shape = RoundedCornerShape(16.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .walkthroughTarget("quran_search_input")
                                 .testTag("quran_search_input")
                         )
 
                         // M3 SingleChoiceSegmentedButtonRow for Surahs / Juz / Bookmarks
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        SingleChoiceSegmentedButtonRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .walkthroughTarget("quran_browse_modes")
+                        ) {
                             QuranBrowseMode.entries.forEachIndexed { index, mode ->
                                 val label = when (mode) {
                                     QuranBrowseMode.BOOKMARKS -> "Saved (${state.bookmarks.size})"
@@ -244,7 +254,9 @@ fun QuranScreen(
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceContainerLow,
                             border = BorderStroke(1.dp, borderColor),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .walkthroughTarget("quran_status_strip")
                         ) {
                             Column(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -479,7 +491,8 @@ fun QuranScreen(
                     onWordTap = { verse, idx, word -> quranViewModel.inspectArabicWord(verse, idx, word) },
                     onOpenTafsir = { verse -> quranViewModel.openTafsirForVerse(verse) },
                     onCopyVerse = { verse -> copyQuranVerse(context, activeSurah.surah, verse, activeSurah.translation) },
-                    onShareVerse = { verse -> shareQuranVerse(context, activeSurah.surah, verse, activeSurah.translation) }
+                    onShareVerse = { verse -> shareQuranVerse(context, activeSurah.surah, verse, activeSurah.translation) },
+                    activeWalkthroughStepId = activeWalkthroughStepId
                 )
             }
         }
@@ -781,6 +794,7 @@ private fun SurahIndexRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SurahReaderView(
     content: SurahContent,
@@ -806,17 +820,42 @@ private fun SurahReaderView(
     onWordTap: (QuranVerse, Int, String) -> Unit,
     onOpenTafsir: (QuranVerse) -> Unit,
     onCopyVerse: (QuranVerse) -> Unit,
-    onShareVerse: (QuranVerse) -> Unit
+    onShareVerse: (QuranVerse) -> Unit,
+    activeWalkthroughStepId: String? = null
 ) {
     val reading = LocalReadingTypography.current
     val surah = content.surah
     val listState = rememberLazyListState()
+    val controlsScrollState = rememberScrollState()
+    val tajwidRequester = remember { BringIntoViewRequester() }
     val coroutineScope = rememberCoroutineScope()
     var visibleAyah by remember(content.surah.number) {
         mutableIntStateOf(uiState.targetScrollAyah.coerceAtLeast(1))
     }
     val currentJuz = remember(surah.number, visibleAyah) {
         JuzCatalog.juzForAyah(surah.number, visibleAyah)
+    }
+
+    LaunchedEffect(activeWalkthroughStepId, content.surah.number) {
+        when (activeWalkthroughStepId) {
+            "quran_reader_top_actions", "quran_reader_audio_bar" -> {
+                controlsScrollState.animateScrollTo(0)
+                if (content.verses.isNotEmpty()) {
+                    listState.animateScrollToItem(0)
+                }
+            }
+            "quran_tajwid_toggle" -> {
+                tajwidRequester.bringIntoView()
+                if (content.verses.isNotEmpty()) {
+                    listState.animateScrollToItem(0)
+                }
+            }
+            "quran_verse_arabic_1", "tafsir_ayah_1" -> {
+                if (content.verses.isNotEmpty()) {
+                    listState.animateScrollToItem(1)
+                }
+            }
+        }
     }
 
     LaunchedEffect(content.surah.number, uiState.targetScrollAyah) {
@@ -913,23 +952,28 @@ private fun SurahReaderView(
                         )
                     }
 
-                    IconButton(
-                        onClick = onToggleArabicOnly,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("quran_arabic_only_toggle")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.walkthroughTarget("quran_reader_top_actions")
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                            contentDescription = if (uiState.arabicOnlyMode) "Show translation" else "Arabic-only Mushaf mode",
-                            tint = if (uiState.arabicOnlyMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        IconButton(
+                            onClick = onToggleArabicOnly,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("quran_arabic_only_toggle")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                                contentDescription = if (uiState.arabicOnlyMode) "Show translation" else "Arabic-only Mushaf mode",
+                                tint = if (uiState.arabicOnlyMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        TranslationDropdownButton(
+                            selected = uiState.selectedTranslation,
+                            onSelect = onSelectTranslation
                         )
                     }
-
-                    TranslationDropdownButton(
-                        selected = uiState.selectedTranslation,
-                        onSelect = onSelectTranslation
-                    )
 
                     IconButton(
                         onClick = onOpenSettings,
@@ -946,6 +990,7 @@ private fun SurahReaderView(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .walkthroughTarget("quran_reader_audio_bar")
                         .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -968,7 +1013,7 @@ private fun SurahReaderView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                            .horizontalScroll(controlsScrollState),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1044,7 +1089,10 @@ private fun SurahReaderView(
                                 )
                             },
                             label = { Text("Tajwid") },
-                            modifier = Modifier.testTag("quran_tajwid_toggle")
+                            modifier = Modifier
+                                .bringIntoViewRequester(tajwidRequester)
+                                .walkthroughTarget("quran_tajwid_toggle")
+                                .testTag("quran_tajwid_toggle")
                         )
                     }
 
@@ -1320,7 +1368,11 @@ private fun SurahReaderView(
                             onWordTap = { wordIdx, surfaceWord ->
                                 onWordTap(verse, wordIdx, surfaceWord)
                             },
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .let { base ->
+                                    if (verse.verse == 1) base.walkthroughTarget("quran_verse_arabic_1") else base
+                                }
                         )
 
                         if (!uiState.arabicOnlyMode) {
@@ -1345,6 +1397,9 @@ private fun SurahReaderView(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable { onOpenTafsir(verse) }
+                                    .let { base ->
+                                        if (verse.verse == 1) base.walkthroughTarget("tafsir_ayah_1") else base
+                                    }
                                     .testTag("tafsir_ayah_${verse.verse}")
                             ) {
                                 Row(
@@ -1911,7 +1966,9 @@ internal fun shareQuranVerse(
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, body)
     }
-    context.startActivity(Intent.createChooser(intent, "Share Ayah"))
+    runCatching {
+        context.startActivity(Intent.createChooser(intent, "Share Ayah"))
+    }
 }
 
 private fun formatTafsirText(entry: TafsirEntry): String {
@@ -1940,5 +1997,7 @@ internal fun shareTafsirEntry(context: Context, entry: TafsirEntry) {
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, body)
     }
-    context.startActivity(Intent.createChooser(intent, "Share Tafsir"))
+    runCatching {
+        context.startActivity(Intent.createChooser(intent, "Share Tafsir"))
+    }
 }

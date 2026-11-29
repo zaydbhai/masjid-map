@@ -37,9 +37,13 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -47,27 +51,32 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.example.data.QuranAudioPlayer
 import com.example.domain.JumuahTimes
 import com.example.domain.LatLngPoint
 import com.example.domain.Masjid
-import com.example.domain.PrayerAlertSound
 import com.example.domain.PrayerName
 import com.example.domain.PrayerTimeCalculator
 import com.example.domain.SurahCatalog
 import com.example.ui.components.AdhkarTasbeehSheet
 import com.example.ui.components.DuasAndGuidesSheet
 import com.example.ui.components.HijriCalendarDialog
+import com.example.ui.components.InteractiveWalkthroughOverlay
+import com.example.ui.components.LegalAndPrivacySheet
+import com.example.ui.components.LocalWalkthroughRegistry
 import com.example.ui.components.OfflinePackSheet
+import com.example.ui.components.OnboardingSlideshowOverlay
 import com.example.ui.components.PrayerTimesSheet
 import com.example.ui.components.QiblaCompassSheet
 import com.example.ui.components.QuranListeningPage
 import com.example.ui.components.QuranTafsirSheet
 import com.example.ui.components.QuranWordAnalysisSheet
 import com.example.ui.components.SettingsSheet
+import com.example.ui.components.WalkthroughCatalog
+import com.example.ui.components.WalkthroughRegistry
 import com.example.ui.components.WidgetCustomizerSheet
 import com.example.ui.components.WorshipAndRamadanSheet
 import com.example.ui.components.ZakatCalculatorSheet
+import com.example.ui.components.walkthroughTarget
 import com.example.ui.theme.LocalReadingTypography
 
 @Composable
@@ -83,6 +92,48 @@ fun AppMainScreen(
     val hadithState by hadithViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val walkthroughRegistry = remember { WalkthroughRegistry() }
+    var walkthroughStepIndex by remember(state.onboardingTab, state.onboardingStage) { mutableIntStateOf(0) }
+    val activeWalkthroughSteps = remember(state.onboardingTab, state.offlineLibraryStatus.isEverythingDownloaded) {
+        WalkthroughCatalog.stepsFor(state.onboardingTab, state.offlineLibraryStatus.isEverythingDownloaded)
+    }
+    val activeWalkthroughStep = if (state.onboardingStage == OnboardingStage.WALKTHROUGH) {
+        activeWalkthroughSteps.getOrNull(walkthroughStepIndex)
+    } else {
+        null
+    }
+    val activeWalkthroughStepId = activeWalkthroughStep?.id
+    var quranWalkthroughOpenedSurah by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.onboardingStage, state.onboardingTab, walkthroughStepIndex) {
+        if (state.onboardingStage != OnboardingStage.NONE) {
+            if (state.currentTab != state.onboardingTab) {
+                masjidViewModel.selectTab(state.onboardingTab)
+            }
+            if (state.onboardingTab == MainTab.HADITH) {
+                hadithViewModel.resetToLibraryRoot()
+            }
+            if (state.onboardingTab == MainTab.QURAN) {
+                val scrollKey = activeWalkthroughStep?.scrollKey
+                if (state.onboardingStage == OnboardingStage.SLIDESHOW || scrollKey == "quran_index") {
+                    if (quranState.activeSurahContent != null) {
+                        quranViewModel.closeSurah()
+                        quranWalkthroughOpenedSurah = false
+                    }
+                } else if (state.onboardingStage == OnboardingStage.WALKTHROUGH &&
+                    scrollKey != null && scrollKey.startsWith("quran_reader")
+                ) {
+                    if (quranState.activeSurahContent == null) {
+                        quranWalkthroughOpenedSurah = true
+                        quranViewModel.openSurah(1)
+                    }
+                }
+            }
+        } else if (quranWalkthroughOpenedSurah) {
+            quranViewModel.closeSurah()
+            quranWalkthroughOpenedSurah = false
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -137,6 +188,17 @@ fun AppMainScreen(
         onConsumeWidgetDest()
     }
 
+    LaunchedEffect(
+        state.currentTab,
+        state.showOfflineSheet,
+        quranState.cachedSurahNumbers.size,
+        quranState.cachedTafsirSurahNumbers.size,
+        quranState.audioCacheBytes,
+        hadithState.offlineReadyBookIds.size
+    ) {
+        masjidViewModel.refreshOfflineStats()
+    }
+
     // Back closes active modal sheets or returns to Home from secondary top-level tabs
     BackHandler(
         enabled = state.showPrayerSheetFor != null ||
@@ -149,9 +211,11 @@ fun AppMainScreen(
             state.showWorshipSheet ||
             state.showZakatSheet ||
             state.showDuasSheet ||
+            state.showLegalSheet ||
             state.currentTab != MainTab.HOME
     ) {
         when {
+            state.showLegalSheet -> masjidViewModel.closeLegalSheet()
             state.showWorshipSheet -> masjidViewModel.closeWorshipSheet()
             state.showZakatSheet -> masjidViewModel.closeZakatSheet()
             state.showDuasSheet -> masjidViewModel.closeDuasSheet()
@@ -166,6 +230,7 @@ fun AppMainScreen(
         }
     }
 
+    CompositionLocalProvider(LocalWalkthroughRegistry provides walkthroughRegistry) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
 
@@ -193,12 +258,17 @@ fun AppMainScreen(
                                     MainTab.QURAN -> if (selected) Icons.AutoMirrored.Filled.MenuBook else Icons.AutoMirrored.Outlined.MenuBook
                                     MainTab.HADITH -> if (selected) Icons.Filled.AutoStories else Icons.Outlined.AutoStories
                                 }
+                                val tabModifier = when (tab) {
+                                    MainTab.MASJIDS, MainTab.QURAN, MainTab.HADITH ->
+                                        Modifier.walkthroughTarget("nav_${tab.name.lowercase()}")
+                                    MainTab.HOME -> Modifier
+                                }
                                 NavigationBarItem(
                                     selected = selected,
                                     onClick = { masjidViewModel.selectTab(tab) },
                                     icon = { Icon(imageVector = icon, contentDescription = tab.label) },
                                     label = { Text(tab.label) },
-                                    modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                                    modifier = tabModifier.testTag("nav_tab_${tab.name.lowercase()}")
                                 )
                             }
                         }
@@ -224,12 +294,17 @@ fun AppMainScreen(
                                 MainTab.QURAN -> if (selected) Icons.AutoMirrored.Filled.MenuBook else Icons.AutoMirrored.Outlined.MenuBook
                                 MainTab.HADITH -> if (selected) Icons.Filled.AutoStories else Icons.Outlined.AutoStories
                             }
+                            val tabModifier = when (tab) {
+                                MainTab.MASJIDS, MainTab.QURAN, MainTab.HADITH ->
+                                    Modifier.walkthroughTarget("nav_${tab.name.lowercase()}")
+                                MainTab.HOME -> Modifier
+                            }
                             NavigationRailItem(
                                 selected = selected,
                                 onClick = { masjidViewModel.selectTab(tab) },
                                 icon = { Icon(imageVector = icon, contentDescription = tab.label) },
                                 label = { Text(tab.label) },
-                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                                modifier = tabModifier.testTag("nav_tab_${tab.name.lowercase()}")
                             )
                         }
                     }
@@ -281,7 +356,8 @@ fun AppMainScreen(
                             onExitGeofenceQuietMode = masjidViewModel::exitMasjidQuietMode,
                             onShiftPrayerDate = masjidViewModel::shiftHomeDate,
                             onResetPrayerDate = masjidViewModel::resetHomeDateToToday,
-                            onNavigateTab = masjidViewModel::selectTab
+                            onNavigateTab = masjidViewModel::selectTab,
+                            activeWalkthroughStepId = if (state.onboardingTab == MainTab.HOME) activeWalkthroughStepId else null
                         )
 
                         MainTab.MASJIDS -> MasjidMapScreen(
@@ -289,23 +365,28 @@ fun AppMainScreen(
                             viewModel = masjidViewModel,
                             onRequestLocationPermission = requestLocationPermission,
                             onOpenOfflineSheet = masjidViewModel::openOfflineSheet,
-                            onOpenQiblaSheet = masjidViewModel::openQiblaSheet
+                            onOpenQiblaSheet = masjidViewModel::openQiblaSheet,
+                            onOpenLegalSheet = masjidViewModel::openLegalSheet,
+                            activeWalkthroughStepId = if (state.onboardingTab == MainTab.MASJIDS) activeWalkthroughStepId else null
                         )
 
                         MainTab.QURAN -> QuranScreen(
                             onOpenSettings = masjidViewModel::openSettingsSheet,
-                            quranViewModel = quranViewModel
+                            quranViewModel = quranViewModel,
+                            activeWalkthroughStepId = if (state.onboardingTab == MainTab.QURAN) activeWalkthroughStepId else null
                         )
 
                         MainTab.HADITH -> HadithScreen(
                             onOpenSettings = masjidViewModel::openSettingsSheet,
                             onOpenAdhkar = masjidViewModel::openAdhkarSheet,
-                            hadithViewModel = hadithViewModel
+                            hadithViewModel = hadithViewModel,
+                            activeWalkthroughStepId = if (state.onboardingTab == MainTab.HADITH) activeWalkthroughStepId else null
                         )
                     }
                 }
             }
         }
+    }
     }
 
     // Per-Masjid Prayer Times Modal Bottom Sheet (with Favorite + Custom Iqamah & Jumu'ah + Share)
@@ -380,6 +461,8 @@ fun AppMainScreen(
             hasHomeMasjid = state.homeMasjid != null,
             isDownloadingAdhan = state.isDownloadingAdhan,
             cachedAdhanIds = state.cachedAdhanIds,
+            offlineStorageBytes = state.offlineStorageBytes,
+            isEverythingDownloaded = state.offlineLibraryStatus.isEverythingDownloaded,
             onSelectMethod = masjidViewModel::updateCalculationMethod,
             onSelectMadhab = masjidViewModel::updateAsrMadhab,
             onSelectThemeMode = masjidViewModel::updateThemeMode,
@@ -420,65 +503,40 @@ fun AppMainScreen(
                 masjidViewModel.sendTestNotification(state.fajrFadeInAlarmEnabled && state.notificationsEnabled)
             },
             onOpenWidgetCustomizer = masjidViewModel::openWidgetSheet,
+            onOpenOfflineManager = {
+                masjidViewModel.closeSettingsSheet()
+                masjidViewModel.openOfflineSheet()
+            },
+            onOpenLegalSheet = {
+                masjidViewModel.closeSettingsSheet()
+                masjidViewModel.openLegalSheet()
+            },
+            currentTab = state.currentTab,
+            onReplayOnboarding = { targetTab ->
+                masjidViewModel.closeSettingsSheet()
+                masjidViewModel.replayOnboardingGuide(targetTab)
+            },
             onDismiss = masjidViewModel::closeSettingsSheet
         )
     }
 
     // Offline Library & Area Map Pack Sheet
     if (state.showOfflineSheet) {
-        val essentialSurahs = QuranAudioPlayer.ESSENTIAL_AUDIO_SURAH_NUMBERS
-        val essentialAudioReadyCount = quranState.cachedAudioSurahNumbers.count { essentialSurahs.contains(it) }
-        val totalAdhanCount = PrayerAlertSound.entries.count { it.isAdhanAudio }
-
         OfflinePackSheet(
             isOnline = state.isOnline,
             savedMasjidsCount = state.savedMasjidsCount,
             offlineStorageBytes = state.offlineStorageBytes,
-            isSavingArea = state.isSavingAreaOffline,
-            areaTileProgressText = state.areaTileProgressText,
-            cachedQuranSurahsCount = quranState.cachedSurahNumbers.size,
-            selectedTranslation = quranState.selectedTranslation,
-            isDownloadingQuran = quranState.isDownloadingAllOffline,
-            quranProgress = quranState.offlineDownloadProgress,
-            selectedTafsir = quranState.selectedTafsir,
-            cachedTafsirSurahsCount = quranState.cachedTafsirSurahNumbers.size,
-            isDownloadingTafsir = quranState.isDownloadingAllTafsir,
-            tafsirProgress = quranState.tafsirDownloadProgress,
-            selectedReciter = quranState.selectedReciter,
-            cachedAudioSurahsCount = quranState.cachedAudioSurahNumbers.size,
-            essentialAudioReadyCount = essentialAudioReadyCount,
-            essentialAudioTotalCount = essentialSurahs.size,
-            audioCacheBytes = quranState.audioCacheBytes,
-            isDownloadingEssentialAudio = quranState.isDownloadingEssentialAudio,
-            essentialAudioProgressText = quranState.essentialAudioProgressText,
-            essentialAudioProgressFraction = quranState.essentialAudioProgressFraction,
-            offlineHadithBooksCount = hadithState.offlineReadyBookIds.size,
-            isDownloadingHadithPack = hadithState.isDownloadingEssentialPack,
-            cachedAdhanCount = state.cachedAdhanIds.size,
-            totalAdhanCount = totalAdhanCount,
-            isDownloadingAdhan = state.isDownloadingAdhan,
-            onSaveAreaOffline = masjidViewModel::saveCurrentAreaOffline,
-            onDownloadAllQuran = {
-                quranViewModel.downloadCompleteQuranOffline(quranState.selectedTranslation) {
-                    masjidViewModel.refreshOfflineStats()
+            libraryStatus = state.offlineLibraryStatus,
+            isDownloadingBatch = state.isDownloadingOfflineBatch,
+            batchProgressFraction = state.offlineBatchProgressFraction,
+            batchProgressText = state.offlineBatchProgressText,
+            onStartSelectedDownload = { selection ->
+                masjidViewModel.downloadSelectedOfflinePacks(selection) {
+                    quranViewModel.refreshCachedState()
+                    hadithViewModel.refreshOfflineState()
                 }
             },
-            onDownloadAllTafsir = {
-                quranViewModel.downloadCompleteTafsirOffline(quranState.selectedTafsir) {
-                    masjidViewModel.refreshOfflineStats()
-                }
-            },
-            onDownloadEssentialAudio = {
-                quranViewModel.downloadEssentialAudioOffline {
-                    masjidViewModel.refreshOfflineStats()
-                }
-            },
-            onDownloadEssentialHadith = {
-                hadithViewModel.downloadEssentialHadithPack {
-                    masjidViewModel.refreshOfflineStats()
-                }
-            },
-            onDownloadAdhanAudio = masjidViewModel::downloadAllAdhanAudioOffline,
+            onCancelBatch = masjidViewModel::cancelOfflineBatchDownload,
             onClearCaches = {
                 masjidViewModel.clearAllOfflineCaches()
                 quranViewModel.refreshCachedState()
@@ -613,6 +671,14 @@ fun AppMainScreen(
         DuasAndGuidesSheet(onDismiss = masjidViewModel::closeDuasSheet)
     }
 
+    // Privacy Policy, Play Data Safety, OSM ODbL & OSS Attributions, and Disclaimers Sheet
+    if (state.showLegalSheet) {
+        LegalAndPrivacySheet(
+            highContrastLargePrint = state.highContrastLargePrint,
+            onDismiss = masjidViewModel::closeLegalSheet
+        )
+    }
+
     // Dedicated Full-Screen Qur'an Listening Page (opens automatically when recitation starts)
     if (quranState.isListeningPageVisible && quranState.playingSurah != null) {
         val playingSurahNum = quranState.playingSurah!!
@@ -693,6 +759,39 @@ fun AppMainScreen(
             onShareTafsir = { entry -> shareTafsirEntry(context, entry) },
             onDismiss = quranViewModel::dismissTafsirSheet
         )
+    }
+
+    // First-Startup 3-Page Slideshow & Interactive Animated Walkthrough
+    when (state.onboardingStage) {
+        OnboardingStage.SLIDESHOW -> {
+            OnboardingSlideshowOverlay(
+                tab = state.onboardingTab,
+                onStartWalkthrough = masjidViewModel::startInteractiveWalkthrough,
+                onSkip = masjidViewModel::completeOrSkipOnboarding
+            )
+        }
+        OnboardingStage.WALKTHROUGH -> {
+            InteractiveWalkthroughOverlay(
+                steps = activeWalkthroughSteps,
+                currentStepIndex = walkthroughStepIndex,
+                registry = walkthroughRegistry,
+                onNextStep = {
+                    if (walkthroughStepIndex < activeWalkthroughSteps.lastIndex) {
+                        walkthroughStepIndex += 1
+                    } else {
+                        masjidViewModel.completeOrSkipOnboarding()
+                    }
+                },
+                onPrevStep = {
+                    if (walkthroughStepIndex > 0) {
+                        walkthroughStepIndex -= 1
+                    }
+                },
+                onSkip = masjidViewModel::completeOrSkipOnboarding,
+                onFinish = masjidViewModel::completeOrSkipOnboarding
+            )
+        }
+        OnboardingStage.NONE -> Unit
     }
 }
 

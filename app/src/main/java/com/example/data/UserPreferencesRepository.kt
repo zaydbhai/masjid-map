@@ -79,7 +79,11 @@ data class UserSettings(
     val leaveForMasjidPrepMinutes: Int = 5,
     val masjidGeofenceDndEnabled: Boolean = false,
     val tajwidEnabled: Boolean = false,
-    val selectedTafsir: QuranTafsirOption = QuranTafsirOption.IBN_KATHIR
+    val selectedTafsir: QuranTafsirOption = QuranTafsirOption.IBN_KATHIR,
+    val hasCompletedOnboarding: Boolean = false,
+    val hasCompletedMasjidsOnboarding: Boolean = false,
+    val hasCompletedQuranOnboarding: Boolean = false,
+    val hasCompletedHadithOnboarding: Boolean = false
 ) {
     fun isPrayerAlertEnabled(name: PrayerName): Boolean = when (name) {
         PrayerName.FAJR -> notifyFajr
@@ -146,6 +150,10 @@ class UserPreferencesRepository(private val context: Context) {
         val MASJID_GEOFENCE_DND_ENABLED = booleanPreferencesKey("masjid_geofence_dnd_enabled")
         val TAJWID_ENABLED = booleanPreferencesKey("tajwid_enabled")
         val QURAN_TAFSIR = stringPreferencesKey("quran_tafsir")
+        val HAS_COMPLETED_ONBOARDING = booleanPreferencesKey("has_completed_onboarding")
+        val HAS_COMPLETED_MASJIDS_ONBOARDING = booleanPreferencesKey("has_completed_masjids_onboarding")
+        val HAS_COMPLETED_QURAN_ONBOARDING = booleanPreferencesKey("has_completed_quran_onboarding")
+        val HAS_COMPLETED_HADITH_ONBOARDING = booleanPreferencesKey("has_completed_hadith_onboarding")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -204,7 +212,11 @@ class UserPreferencesRepository(private val context: Context) {
             leaveForMasjidPrepMinutes = (prefs[Keys.LEAVE_FOR_MASJID_PREP_MINUTES] ?: 5).coerceIn(0, 20),
             masjidGeofenceDndEnabled = prefs[Keys.MASJID_GEOFENCE_DND_ENABLED] ?: false,
             tajwidEnabled = prefs[Keys.TAJWID_ENABLED] ?: false,
-            selectedTafsir = QuranTafsirOption.fromId(prefs[Keys.QURAN_TAFSIR])
+            selectedTafsir = QuranTafsirOption.fromId(prefs[Keys.QURAN_TAFSIR]),
+            hasCompletedOnboarding = prefs[Keys.HAS_COMPLETED_ONBOARDING] ?: false,
+            hasCompletedMasjidsOnboarding = prefs[Keys.HAS_COMPLETED_MASJIDS_ONBOARDING] ?: false,
+            hasCompletedQuranOnboarding = prefs[Keys.HAS_COMPLETED_QURAN_ONBOARDING] ?: false,
+            hasCompletedHadithOnboarding = prefs[Keys.HAS_COMPLETED_HADITH_ONBOARDING] ?: false
         )
     }
 
@@ -410,5 +422,21 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setQuranTafsir(tafsir: QuranTafsirOption) {
         context.dataStore.edit { it[Keys.QURAN_TAFSIR] = tafsir.id }
+    }
+
+    suspend fun setHasCompletedOnboarding(completed: Boolean) {
+        context.dataStore.edit { it[Keys.HAS_COMPLETED_ONBOARDING] = completed }
+    }
+
+    suspend fun setHasCompletedMasjidsOnboarding(completed: Boolean) {
+        context.dataStore.edit { it[Keys.HAS_COMPLETED_MASJIDS_ONBOARDING] = completed }
+    }
+
+    suspend fun setHasCompletedQuranOnboarding(completed: Boolean) {
+        context.dataStore.edit { it[Keys.HAS_COMPLETED_QURAN_ONBOARDING] = completed }
+    }
+
+    suspend fun setHasCompletedHadithOnboarding(completed: Boolean) {
+        context.dataStore.edit { it[Keys.HAS_COMPLETED_HADITH_ONBOARDING] = completed }
     }
 }

@@ -308,6 +308,20 @@ class HadithViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun resetToLibraryRoot() {
+        _uiState.update {
+            it.copy(
+                selectedBook = null,
+                chapters = emptyList(),
+                selectedChapter = null,
+                hadiths = emptyList(),
+                showSavedBookmarks = false,
+                hadithSearchQuery = "",
+                errorMessage = null
+            )
+        }
+    }
+
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null) }
     }

@@ -99,6 +99,7 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
 import java.io.File
+import java.util.Locale
 
 @Composable
 fun MasjidOpenStreetMap(
@@ -126,7 +127,7 @@ fun MasjidOpenStreetMap(
         val osmdroidBase = File(context.filesDir, "osmdroid").apply { mkdirs() }
         val osmdroidCache = File(context.cacheDir, "osmdroid").apply { mkdirs() }
         Configuration.getInstance().apply {
-            userAgentValue = context.packageName
+            userAgentValue = "MasjidMapAndroid/1.0 (${context.packageName})"
             osmdroidBasePath = osmdroidBase
             osmdroidTileCache = osmdroidCache
         }
@@ -490,7 +491,7 @@ fun SelectedMasjidCard(
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = String.format("%.1f", masjid.rating),
+                            text = String.format(Locale.US, "%.1f", masjid.rating),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )

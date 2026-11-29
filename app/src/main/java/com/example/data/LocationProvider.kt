@@ -430,6 +430,114 @@ class LocationProvider(
         loadGeocodeCache(key)
     }
 
+    private val reverseGeocodeCacheFile: File by lazy {
+        val dir = File(context.filesDir, "masjid_cache").apply { mkdirs() }
+        File(dir, "reverse_geocode_cache.json")
+    }
+
+    fun getCachedReverseLocationLabel(point: LatLngPoint): String? {
+        val key = reverseCacheKey(point)
+        return runCatching {
+            if (!reverseGeocodeCacheFile.exists()) return null
+            val root = JSONObject(reverseGeocodeCacheFile.readText())
+            root.optString(key).takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
+    suspend fun reverseGeocodeLocation(point: LatLngPoint): String = withContext(Dispatchers.IO) {
+        getCachedReverseLocationLabel(point)?.let { return@withContext it }
+
+        val isOnline = networkMonitor.isCurrentlyOnline()
+        if (!isOnline) {
+            return@withContext formatCoordinatesLabel(point)
+        }
+
+        if (Geocoder.isPresent()) {
+            val geocoder = Geocoder(context, Locale.getDefault())
+            val deviceLabel = withTimeoutOrNull(2_500L) {
+                try {
+                    val addr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        suspendCancellableCoroutine { cont ->
+                            geocoder.getFromLocation(point.latitude, point.longitude, 1) { addresses ->
+                                if (cont.isActive) cont.resume(addresses.firstOrNull())
+                            }
+                        }
+                    } else {
+                        @Suppress("DEPRECATION")
+                        geocoder.getFromLocation(point.latitude, point.longitude, 1)?.firstOrNull()
+                    }
+                    addr?.let {
+                        formatResolvedPlaceLabel(
+                            neighborhood = it.subLocality,
+                            city = it.locality ?: it.subAdminArea,
+                            region = it.adminArea,
+                            country = it.countryName,
+                            fallbackDisplayName = null
+                        )
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            if (!deviceLabel.isNullOrBlank()) {
+                saveReverseGeocodeCache(point, deviceLabel)
+                return@withContext deviceLabel
+            }
+        }
+
+        // Free Nominatim reverse geocoding fallback
+        try {
+            val res = nominatimApi.reverseGeocode(lat = point.latitude, lon = point.longitude)
+            val addr = res.address.orEmpty()
+            val label = formatResolvedPlaceLabel(
+                neighborhood = addr["neighbourhood"] ?: addr["suburb"] ?: addr["quarter"] ?: addr["city_district"],
+                city = addr["city"] ?: addr["town"] ?: addr["village"] ?: addr["municipality"] ?: addr["county"],
+                region = addr["state"] ?: addr["region"],
+                country = addr["country"],
+                fallbackDisplayName = res.displayName
+            )
+            if (!label.isNullOrBlank()) {
+                saveReverseGeocodeCache(point, label)
+                return@withContext label
+            }
+        } catch (_: Exception) {
+        }
+
+        // Free Photon (Komoot) reverse geocoding fallback
+        try {
+            val photon = photonApi.reverse(lat = point.latitude, lon = point.longitude, limit = 1)
+            val props = photon.features.firstOrNull()?.properties
+            if (props != null) {
+                val label = formatResolvedPlaceLabel(
+                    neighborhood = props.district ?: props.name,
+                    city = props.city,
+                    region = props.state,
+                    country = props.country,
+                    fallbackDisplayName = null
+                )
+                if (!label.isNullOrBlank()) {
+                    saveReverseGeocodeCache(point, label)
+                    return@withContext label
+                }
+            }
+        } catch (_: Exception) {
+        }
+
+        formatCoordinatesLabel(point)
+    }
+
+    private fun saveReverseGeocodeCache(point: LatLngPoint, label: String) {
+        runCatching {
+            val root = if (reverseGeocodeCacheFile.exists()) {
+                runCatching { JSONObject(reverseGeocodeCacheFile.readText()) }.getOrDefault(JSONObject())
+            } else {
+                JSONObject()
+            }
+            root.put(reverseCacheKey(point), label)
+            reverseGeocodeCacheFile.writeText(root.toString())
+        }
+    }
+
     private fun saveGeocodeCache(normalizedKey: String, point: LatLngPoint) {
         runCatching {
             val root = if (geocodeCacheFile.exists()) {
@@ -466,5 +574,65 @@ class LocationProvider(
             }
             null
         }.getOrNull()
+    }
+
+    companion object {
+        private val PLACEHOLDER_LABELS = setOf(
+            "your current location",
+            "saved location",
+            "default (enable gps for local times)"
+        )
+
+        fun isPlaceholderLocationLabel(label: String?): Boolean {
+            val normalized = label?.trim()?.lowercase(Locale.US) ?: return true
+            return normalized.isBlank() || normalized in PLACEHOLDER_LABELS
+        }
+
+        fun reverseCacheKey(point: LatLngPoint): String =
+            String.format(Locale.US, "%.3f,%.3f", point.latitude, point.longitude)
+
+        fun formatResolvedPlaceLabel(
+            neighborhood: String?,
+            city: String?,
+            region: String?,
+            country: String?,
+            fallbackDisplayName: String?
+        ): String? {
+            val parts = LinkedHashSet<String>()
+            neighborhood?.trim()?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+            city?.trim()?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+            if (parts.size < 2) {
+                region?.trim()?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+            }
+            if (parts.isEmpty()) {
+                country?.trim()?.takeIf { it.isNotBlank() }?.let { parts.add(it) }
+            }
+            if (parts.isNotEmpty()) {
+                return parts.take(2).joinToString(", ")
+            }
+            val displayParts = fallbackDisplayName
+                ?.split(",")
+                ?.map { it.trim() }
+                ?.filter { it.isNotBlank() }
+                .orEmpty()
+            return if (displayParts.isNotEmpty()) {
+                displayParts.take(2).joinToString(", ")
+            } else {
+                null
+            }
+        }
+
+        fun formatCoordinatesLabel(point: LatLngPoint): String {
+            val ns = if (point.latitude >= 0) "N" else "S"
+            val ew = if (point.longitude >= 0) "E" else "W"
+            return String.format(
+                Locale.US,
+                "%.2f° %s, %.2f° %s",
+                kotlin.math.abs(point.latitude),
+                ns,
+                kotlin.math.abs(point.longitude),
+                ew
+            )
+        }
     }
 }

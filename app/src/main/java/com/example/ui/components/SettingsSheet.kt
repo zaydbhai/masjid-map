@@ -26,11 +26,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Accessible
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.DoNotDisturbOn
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -64,8 +67,10 @@ import com.example.domain.EnglishFontOption
 import com.example.domain.PrayerAlertSound
 import com.example.domain.PrayerName
 import com.example.domain.QuranTranslationOption
+import com.example.ui.MainTab
 import com.example.ui.theme.arabicFontFamilyFor
 import com.example.ui.theme.englishFontFamilyFor
+import java.util.Locale
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -100,6 +105,8 @@ fun SettingsSheet(
     hasHomeMasjid: Boolean,
     isDownloadingAdhan: Boolean,
     cachedAdhanIds: Set<String>,
+    offlineStorageBytes: Long,
+    isEverythingDownloaded: Boolean,
     onSelectMethod: (CalculationMethod) -> Unit,
     onSelectMadhab: (AsrMadhab) -> Unit,
     onSelectThemeMode: (AppThemeMode) -> Unit,
@@ -126,6 +133,10 @@ fun SettingsSheet(
     onStopAdhan: () -> Unit,
     onSendTestNotification: () -> Unit,
     onOpenWidgetCustomizer: () -> Unit,
+    onOpenOfflineManager: () -> Unit,
+    onOpenLegalSheet: () -> Unit,
+    currentTab: MainTab,
+    onReplayOnboarding: (MainTab) -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -234,6 +245,70 @@ fun SettingsSheet(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Customize Home Widget & Tiles")
+                }
+
+                val offlineMbText = String.format(Locale.US, "%.1f MB", offlineStorageBytes / (1024.0 * 1024.0))
+                OutlinedButton(
+                    onClick = onOpenOfflineManager,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_open_offline_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudDownload,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        if (isEverythingDownloaded) {
+                            "Offline Library (100% Ready · $offlineMbText)"
+                        } else {
+                            "Offline Downloads & Storage ($offlineMbText)"
+                        }
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = { onReplayOnboarding(currentTab) },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_replay_onboarding_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Explore,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Replay ${currentTab.label} Guide & Walkthrough")
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Replay any tab's feature guide:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        MainTab.entries.forEach { tab ->
+                            FilterChip(
+                                selected = tab == currentTab,
+                                onClick = { onReplayOnboarding(tab) },
+                                label = { Text(tab.label) },
+                                modifier = Modifier.testTag("settings_replay_tab_${tab.name.lowercase()}")
+                            )
+                        }
+                    }
                 }
             }
 
@@ -892,6 +967,34 @@ fun SettingsSheet(
                         onClick = { onSelectMadhab(madhab) },
                         modifier = Modifier.testTag("madhab_option_${madhab.id}")
                     )
+                }
+            }
+
+            // ---- Privacy, Legal & Attributions ----
+            SettingsSectionGroup(
+                title = "Privacy, Legal & Attributions",
+                borderAlpha = borderAlpha
+            ) {
+                Text(
+                    text = "Review how Masjid Map handles location & offline caches (zero ads, zero tracking), OpenStreetMap ODbL credits, and prayer-time disclaimers.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FilledTonalButton(
+                    onClick = onOpenLegalSheet,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("settings_open_legal_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.VerifiedUser,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Privacy Policy, Licenses & Attributions")
                 }
             }
 

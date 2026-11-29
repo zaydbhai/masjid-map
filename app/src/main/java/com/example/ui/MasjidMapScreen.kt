@@ -9,10 +9,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -60,6 +63,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,6 +88,7 @@ import com.example.ui.components.ActiveRouteCard
 import com.example.ui.components.MasjidListView
 import com.example.ui.components.MasjidOpenStreetMap
 import com.example.ui.components.SelectedMasjidCard
+import com.example.ui.components.walkthroughTarget
 
 @Composable
 fun MasjidMapScreen(
@@ -92,6 +97,8 @@ fun MasjidMapScreen(
     onRequestLocationPermission: () -> Unit,
     onOpenOfflineSheet: () -> Unit,
     onOpenQiblaSheet: () -> Unit,
+    onOpenLegalSheet: () -> Unit = {},
+    activeWalkthroughStepId: String? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -216,6 +223,8 @@ fun MasjidMapScreen(
                     showOnlyFavorites = state.showOnlyFavoriteMasjids,
                     showOnlyWheelchair = state.showOnlyWheelchairMasjids,
                     favoritesCount = state.favoriteMasjidIds.size,
+                    isEverythingDownloaded = state.offlineLibraryStatus.isEverythingDownloaded,
+                    activeWalkthroughStepId = activeWalkthroughStepId,
                     onToggleFavoritesFilter = viewModel::toggleFavoritesFilter,
                     onToggleWheelchairFilter = viewModel::toggleWheelchairFilter,
                     onOpenQibla = onOpenQiblaSheet,
@@ -344,6 +353,32 @@ fun MasjidMapScreen(
                         .fillMaxWidth()
                         .widthIn(max = 560.dp)
                 ) {
+                    Box(
+                        contentAlignment = Alignment.BottomStart,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onOpenLegalSheet)
+                            .padding(vertical = 8.dp, horizontal = 2.dp)
+                            .testTag("osm_attribution_pill")
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            border = BorderStroke(
+                                1.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                            )
+                        ) {
+                            Text(
+                                text = "© OpenStreetMap",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+
                     FloatingActionButton(
                         onClick = {
                             if (state.hasLocationPermission) {
@@ -356,6 +391,7 @@ fun MasjidMapScreen(
                         contentColor = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
                             .align(Alignment.CenterEnd)
+                            .walkthroughTarget("masjid_recenter_fab")
                             .testTag("recenter_fab")
                     ) {
                         Icon(
@@ -416,7 +452,9 @@ private fun TopSearchAndModeBar(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
         shadowElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .walkthroughTarget("masjid_search_bar")
     ) {
         Row(
             modifier = Modifier
@@ -487,6 +525,7 @@ private fun TopSearchAndModeBar(
                     .height(40.dp)
                     .clip(RoundedCornerShape(20.dp))
                     .clickable(onClick = onToggleViewMode)
+                    .walkthroughTarget("masjid_view_mode_toggle")
                     .testTag("view_mode_toggle")
             ) {
                 Row(
@@ -528,6 +567,7 @@ private fun TopSearchAndModeBar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun QuickActionChipsRow(
     masjids: List<Masjid>,
@@ -536,6 +576,8 @@ private fun QuickActionChipsRow(
     showOnlyFavorites: Boolean,
     showOnlyWheelchair: Boolean,
     favoritesCount: Int,
+    isEverythingDownloaded: Boolean,
+    activeWalkthroughStepId: String?,
     onToggleFavoritesFilter: () -> Unit,
     onToggleWheelchairFilter: () -> Unit,
     onOpenQibla: () -> Unit,
@@ -546,6 +588,22 @@ private fun QuickActionChipsRow(
 ) {
     val active = selectedMasjid ?: masjids.firstOrNull()
     val nextPrayer = active?.prayerSchedule?.nextPrayer
+
+    val qiblaRequester = remember { BringIntoViewRequester() }
+    val favoritesRequester = remember { BringIntoViewRequester() }
+    val wheelchairRequester = remember { BringIntoViewRequester() }
+    val saveOfflineRequester = remember { BringIntoViewRequester() }
+    val radiusRequester = remember { BringIntoViewRequester() }
+
+    LaunchedEffect(activeWalkthroughStepId) {
+        when (activeWalkthroughStepId) {
+            "masjid_qibla_chip" -> qiblaRequester.bringIntoView()
+            "masjid_favorites_chip" -> favoritesRequester.bringIntoView()
+            "masjid_wheelchair_chip" -> wheelchairRequester.bringIntoView()
+            "masjids_save_offline_chip" -> saveOfflineRequester.bringIntoView()
+            "masjid_radius_chip" -> radiusRequester.bringIntoView()
+        }
+    }
 
     Row(
         modifier = Modifier
@@ -570,7 +628,10 @@ private fun QuickActionChipsRow(
                 leadingIconContentColor = MaterialTheme.colorScheme.primary
             ),
             shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.testTag("masjids_qibla_chip")
+            modifier = Modifier
+                .bringIntoViewRequester(qiblaRequester)
+                .walkthroughTarget("masjid_qibla_chip")
+                .testTag("masjids_qibla_chip")
         )
 
         FilterChip(
@@ -585,7 +646,10 @@ private fun QuickActionChipsRow(
                 )
             },
             shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.testTag("masjids_favorites_chip")
+            modifier = Modifier
+                .bringIntoViewRequester(favoritesRequester)
+                .walkthroughTarget("masjid_favorites_chip")
+                .testTag("masjids_favorites_chip")
         )
 
         FilterChip(
@@ -600,27 +664,35 @@ private fun QuickActionChipsRow(
                 )
             },
             shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.testTag("masjids_wheelchair_chip")
+            modifier = Modifier
+                .bringIntoViewRequester(wheelchairRequester)
+                .walkthroughTarget("masjid_wheelchair_chip")
+                .testTag("masjids_wheelchair_chip")
         )
 
-        AssistChip(
-            onClick = onOpenOfflineSheet,
-            label = { Text("Save Offline") },
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Filled.CloudDownload,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
-            },
-            colors = AssistChipDefaults.assistChipColors(
-                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                labelColor = MaterialTheme.colorScheme.primary,
-                leadingIconContentColor = MaterialTheme.colorScheme.primary
-            ),
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.testTag("masjids_save_offline_chip")
-        )
+        if (!isEverythingDownloaded) {
+            AssistChip(
+                onClick = onOpenOfflineSheet,
+                label = { Text("Save Offline") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Filled.CloudDownload,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                },
+                colors = AssistChipDefaults.assistChipColors(
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    labelColor = MaterialTheme.colorScheme.primary,
+                    leadingIconContentColor = MaterialTheme.colorScheme.primary
+                ),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .bringIntoViewRequester(saveOfflineRequester)
+                    .walkthroughTarget("masjids_save_offline_chip")
+                    .testTag("masjids_save_offline_chip")
+            )
+        }
 
         if (nextPrayer != null) {
             AssistChip(
@@ -671,7 +743,10 @@ private fun QuickActionChipsRow(
                 containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
             ),
             shape = RoundedCornerShape(16.dp),
-            modifier = Modifier.testTag("radius_chip")
+            modifier = Modifier
+                .bringIntoViewRequester(radiusRequester)
+                .walkthroughTarget("masjid_radius_chip")
+                .testTag("radius_chip")
         )
     }
 }
@@ -757,15 +832,17 @@ fun launchExternalNavigation(
     val mapsIntent = Intent(Intent.ACTION_VIEW, navUri).apply {
         setPackage("com.google.android.apps.maps")
     }
-    if (mapsIntent.resolveActivity(context.packageManager) != null) {
-        context.startActivity(mapsIntent)
+    if (mapsIntent.resolveActivity(context.packageManager) != null &&
+        runCatching { context.startActivity(mapsIntent) }.isSuccess
+    ) {
         return
     }
 
     val geoUri = Uri.parse("geo:$lat,$lng?q=$lat,$lng(${Uri.encode(masjid.name)})")
     val geoIntent = Intent(Intent.ACTION_VIEW, geoUri)
-    if (geoIntent.resolveActivity(context.packageManager) != null) {
-        context.startActivity(Intent.createChooser(geoIntent, "Navigate with"))
+    if (geoIntent.resolveActivity(context.packageManager) != null &&
+        runCatching { context.startActivity(Intent.createChooser(geoIntent, "Navigate with")) }.isSuccess
+    ) {
         return
     }
 

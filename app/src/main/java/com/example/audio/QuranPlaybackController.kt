@@ -2,6 +2,10 @@ package com.example.audio
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
 import androidx.core.content.ContextCompat
 import com.example.data.NetworkMonitor
 import com.example.data.QuranAudioPlayer
@@ -42,6 +46,7 @@ data class QuranPlaybackSnapshot(
 class QuranPlaybackController private constructor(context: Context) {
 
     private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val networkMonitor = NetworkMonitor(appContext)
     val audioPlayer = QuranAudioPlayer(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -49,6 +54,70 @@ class QuranPlaybackController private constructor(context: Context) {
     private var playJob: Job? = null
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var pausedByTransientFocusLoss = false
+    private var audioFocusRequest: AudioFocusRequest? = null
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
+        when (focusChange) {
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                pausedByTransientFocusLoss = false
+                pausePlayback()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                if (_snapshot.value.isPlaying) {
+                    pausedByTransientFocusLoss = true
+                    pausePlayback()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                audioPlayer.setVolumeDuck(true)
+            }
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                audioPlayer.setVolumeDuck(false)
+                if (pausedByTransientFocusLoss) {
+                    pausedByTransientFocusLoss = false
+                    resumePlayback()
+                }
+            }
+        }
+    }
+
+    private fun requestAudioFocus(): Boolean {
+        val am = audioManager ?: return true
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAcceptsDelayedFocusGain(true)
+                .setOnAudioFocusChangeListener(focusChangeListener)
+                .build()
+                .also { audioFocusRequest = it }
+            am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        } else {
+            @Suppress("DEPRECATION")
+            am.requestAudioFocus(
+                focusChangeListener,
+                AudioManager.STREAM_MUSIC,
+                AudioManager.AUDIOFOCUS_GAIN
+            ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
+    }
+
+    private fun abandonAudioFocus() {
+        val am = audioManager ?: return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(focusChangeListener)
+            }
+        }
+    }
 
     private val _snapshot = MutableStateFlow(QuranPlaybackSnapshot())
     val snapshot: StateFlow<QuranPlaybackSnapshot> = _snapshot.asStateFlow()
@@ -92,6 +161,9 @@ class QuranPlaybackController private constructor(context: Context) {
         if (current.playingSurah == null) return
         audioPlayer.pause()
         progressJob?.cancel()
+        if (!pausedByTransientFocusLoss) {
+            abandonAudioFocus()
+        }
         _snapshot.update { it.copy(isPlaying = false, isBuffering = false) }
         syncServiceState()
     }
@@ -100,6 +172,8 @@ class QuranPlaybackController private constructor(context: Context) {
         val current = _snapshot.value
         val surah = current.playingSurah ?: return
         val ayah = current.playingAyah ?: return
+        if (!requestAudioFocus()) return
+        audioPlayer.setVolumeDuck(false)
         if (audioPlayer.durationMs() > 0) {
             audioPlayer.resume(current.playbackSpeed)
             _snapshot.update { it.copy(isPlaying = true, errorMessage = null) }
@@ -199,7 +273,9 @@ class QuranPlaybackController private constructor(context: Context) {
         playJob?.cancel()
         progressJob?.cancel()
         sleepTimerJob?.cancel()
+        pausedByTransientFocusLoss = false
         audioPlayer.stop()
+        abandonAudioFocus()
         _snapshot.update {
             it.copy(
                 playingSurah = null,
@@ -248,6 +324,8 @@ class QuranPlaybackController private constructor(context: Context) {
             startForegroundServiceIfNeeded()
 
             try {
+                requestAudioFocus()
+                audioPlayer.setVolumeDuck(false)
                 val localFile = audioPlayer.ensureAyahAudioCached(reciter, surahNumber, safeAyah)
                 audioPlayer.playLocalFile(
                     file = localFile,
@@ -377,10 +455,7 @@ class QuranPlaybackController private constructor(context: Context) {
 
     private fun stopServiceOnly() {
         runCatching {
-            val intent = Intent(appContext, QuranPlaybackService::class.java).apply {
-                action = QuranPlaybackService.ACTION_STOP
-            }
-            appContext.startService(intent)
+            appContext.stopService(Intent(appContext, QuranPlaybackService::class.java))
         }
     }
 

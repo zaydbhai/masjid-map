@@ -38,10 +38,14 @@ import com.example.domain.MasjidSource
 import com.example.domain.NavigationProgress
 import com.example.domain.NightWorshipWindows
 import com.example.domain.NisabStandard
+import com.example.domain.OfflineDownloadSelection
+import com.example.domain.OfflineLibraryStatus
 import com.example.domain.PrayerAlertSound
 import com.example.domain.PrayerName
 import com.example.domain.PrayerSchedule
 import com.example.domain.PrayerTimeCalculator
+import com.example.domain.QuranReciterOption
+import com.example.domain.QuranTafsirOption
 import com.example.domain.QuranTranslationOption
 import com.example.domain.RouteInfo
 import com.example.domain.SolarHorizonState
@@ -52,6 +56,7 @@ import com.example.domain.WidgetThemePreset
 import com.example.domain.WidgetTileShape
 import com.example.notifications.PrayerAlarmScheduler
 import com.example.widget.PrayerTimesWidget
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -70,6 +75,12 @@ enum class MainTab(val label: String) {
     MASJIDS("Masjids"),
     QURAN("Quran"),
     HADITH("Hadith")
+}
+
+enum class OnboardingStage {
+    NONE,
+    SLIDESHOW,
+    WALKTHROUGH
 }
 
 data class MasjidMapUiState(
@@ -168,13 +179,24 @@ data class MasjidMapUiState(
     val showWorshipSheet: Boolean = false,
     val showZakatSheet: Boolean = false,
     val showDuasSheet: Boolean = false,
+    val showLegalSheet: Boolean = false,
     val isSavingAreaOffline: Boolean = false,
     val areaTileProgressText: String? = null,
     val savedMasjidsCount: Int = 0,
     val offlineStorageBytes: Long = 0L,
+    val offlineLibraryStatus: OfflineLibraryStatus = OfflineLibraryStatus(),
+    val isDownloadingOfflineBatch: Boolean = false,
+    val offlineBatchProgressFraction: Float = 0f,
+    val offlineBatchProgressText: String? = null,
     val offlineNotice: String? = null,
     val errorMessage: String? = null,
-    val recenterTick: Int = 0
+    val recenterTick: Int = 0,
+    val onboardingTab: MainTab = MainTab.HOME,
+    val onboardingStage: OnboardingStage = OnboardingStage.NONE,
+    val hasCompletedHomeOnboarding: Boolean = false,
+    val hasCompletedMasjidsOnboarding: Boolean = false,
+    val hasCompletedQuranOnboarding: Boolean = false,
+    val hasCompletedHadithOnboarding: Boolean = false
 )
 
 class MasjidMapViewModel(application: Application) : AndroidViewModel(application) {
@@ -184,13 +206,18 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
     private val repository = MasjidRepository(application)
     private val hadithRepository = HadithRepository(application)
     private val quranRepository = QuranRepository(application)
+    private val audioPlayer by lazy { QuranPlaybackController.getInstance(appContext).audioPlayer }
     private val networkMonitor = NetworkMonitor(application)
     private val prefs = UserPreferencesRepository(application)
     private val extrasRepo = BookmarksAndMasjidExtrasRepository.getInstance(application)
     private val worshipTrackerRepo = WorshipTrackerRepository.getInstance(application)
 
     private var restoredSavedLocation = false
+    private var onboardingInitializedFromPrefs = false
     private var guidedNavJob: Job? = null
+    private var reverseGeocodeJob: Job? = null
+    private var offlineBatchJob: Job? = null
+    private var offlineStatsJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         MasjidMapUiState(
@@ -268,7 +295,13 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
                 val effectiveUserLoc = current.userLocation ?: savedLoc
                 val effectiveCenter = current.mapCenter ?: savedLoc
                 val effectiveLabel = if (savedLoc != null && current.userLocation == null) {
-                    settings.lastLocationLabel ?: "Saved Location"
+                    val savedLabel = settings.lastLocationLabel
+                    if (!LocationProvider.isPlaceholderLocationLabel(savedLabel)) {
+                        savedLabel!!
+                    } else {
+                        locationProvider.getCachedReverseLocationLabel(savedLoc)
+                            ?: LocationProvider.formatCoordinatesLabel(savedLoc)
+                    }
                 } else {
                     current.homeLocationLabel
                 }
@@ -342,6 +375,17 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
                     madhab = settings.asrMadhab
                 )
 
+                val (nextOnboardingTab, nextOnboardingStage) = if (!onboardingInitializedFromPrefs) {
+                    onboardingInitializedFromPrefs = true
+                    if (!settings.hasCompletedOnboarding) {
+                        MainTab.HOME to OnboardingStage.SLIDESHOW
+                    } else {
+                        current.onboardingTab to current.onboardingStage
+                    }
+                } else {
+                    current.onboardingTab to current.onboardingStage
+                }
+
                 _uiState.update {
                     it.copy(
                         userLocation = effectiveUserLoc,
@@ -402,6 +446,12 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
                         homeSelectedDateLabel = formatHomeDateLabel(offsetDays, targetDayMillis),
                         homeSelectedHijri = IslamicCalendar.todayHijri(targetDayMillis),
                         nightWorshipWindows = updatedNightWindows,
+                        onboardingTab = nextOnboardingTab,
+                        onboardingStage = nextOnboardingStage,
+                        hasCompletedHomeOnboarding = settings.hasCompletedOnboarding,
+                        hasCompletedMasjidsOnboarding = settings.hasCompletedMasjidsOnboarding,
+                        hasCompletedQuranOnboarding = settings.hasCompletedQuranOnboarding,
+                        hasCompletedHadithOnboarding = settings.hasCompletedHadithOnboarding,
                         leaveForMasjidInfo = computeLeaveInfoForState(
                             it.copy(
                                 userLocation = effectiveUserLoc,
@@ -414,6 +464,13 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
                             nowMillis = now
                         )
                     )
+                }
+
+                if (savedLoc != null &&
+                    current.userLocation == null &&
+                    LocationProvider.isPlaceholderLocationLabel(settings.lastLocationLabel)
+                ) {
+                    resolveAndPersistLocationLabel(savedLoc)
                 }
 
                 PrayerAlarmScheduler.scheduleUpcomingWithSettings(appContext, settings)
@@ -496,7 +553,26 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun selectTab(tab: MainTab) {
-        _uiState.update { it.copy(currentTab = tab) }
+        _uiState.update { current ->
+            val tabCompleted = when (tab) {
+                MainTab.HOME -> current.hasCompletedHomeOnboarding
+                MainTab.MASJIDS -> current.hasCompletedMasjidsOnboarding
+                MainTab.QURAN -> current.hasCompletedQuranOnboarding
+                MainTab.HADITH -> current.hasCompletedHadithOnboarding
+            }
+            val shouldLaunchGuide = onboardingInitializedFromPrefs &&
+                !tabCompleted &&
+                current.onboardingStage == OnboardingStage.NONE
+            if (shouldLaunchGuide) {
+                current.copy(
+                    currentTab = tab,
+                    onboardingTab = tab,
+                    onboardingStage = OnboardingStage.SLIDESHOW
+                )
+            } else {
+                current.copy(currentTab = tab)
+            }
+        }
     }
 
     fun onPermissionResult(granted: Boolean) {
@@ -536,6 +612,11 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
                         masjids = quickMasjids,
                         travelMode = currentBeforeFix.travelMode
                     )
+                    val quickLabel = locationProvider.getCachedReverseLocationLabel(fastLoc)
+                        ?: currentBeforeFix.homeLocationLabel.takeUnless {
+                            LocationProvider.isPlaceholderLocationLabel(it)
+                        }
+                        ?: LocationProvider.formatCoordinatesLabel(fastLoc)
                     _uiState.update {
                         it.copy(
                             userLocation = fastLoc,
@@ -543,12 +624,15 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
                             mapCenter = fastLoc,
                             viewportCenter = fastLoc,
                             homePrayerSchedule = quickSchedule,
-                            homeLocationLabel = "Your Current Location",
+                            homeLocationLabel = quickLabel,
                             masjids = quickMasjids,
                             roadMetricsByMasjidId = quickMetrics,
                             selectedMasjid = it.selectedMasjid ?: quickMasjids.firstOrNull(),
                             recenterTick = it.recenterTick + 1
                         )
+                    }
+                    if (locationProvider.getCachedReverseLocationLabel(fastLoc) == null) {
+                        resolveAndPersistLocationLabel(fastLoc)
                     }
                 }
             }
@@ -585,7 +669,12 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
                 masjids = recalculatedExisting,
                 travelMode = current.travelMode
             )
-            prefs.setLastLocation(loc, "Your Current Location")
+            val immediateLabel = locationProvider.getCachedReverseLocationLabel(loc)
+                ?: current.homeLocationLabel.takeUnless {
+                    LocationProvider.isPlaceholderLocationLabel(it)
+                }
+                ?: LocationProvider.formatCoordinatesLabel(loc)
+            prefs.setLastLocation(loc, immediateLabel)
             _uiState.update {
                 it.copy(
                     userLocation = loc,
@@ -593,14 +682,26 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
                     mapCenter = loc,
                     viewportCenter = loc,
                     homePrayerSchedule = homeSchedule,
-                    homeLocationLabel = "Your Current Location",
+                    homeLocationLabel = immediateLabel,
                     masjids = recalculatedExisting,
                     roadMetricsByMasjidId = offlineMetrics,
                     recenterTick = it.recenterTick + 1
                 )
             }
+            resolveAndPersistLocationLabel(loc)
             checkMasjidGeofenceDnd(loc)
             fetchNearbyAt(center = loc, reference = loc)
+        }
+    }
+
+    private fun resolveAndPersistLocationLabel(point: LatLngPoint) {
+        reverseGeocodeJob?.cancel()
+        reverseGeocodeJob = viewModelScope.launch {
+            val resolved = locationProvider.reverseGeocodeLocation(point)
+            if (resolved.isNotBlank() && !LocationProvider.isPlaceholderLocationLabel(resolved)) {
+                prefs.setLastLocation(point, resolved)
+                _uiState.update { it.copy(homeLocationLabel = resolved) }
+            }
         }
     }
 
@@ -1375,22 +1476,42 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun refreshOfflineStats() {
-        val savedCount = repository.getSavedMasjidsCount()
-        val totalBytes = OfflineMapTileCache.getTileCacheSizeBytes(appContext) +
-            repository.getCacheSizeBytes() +
-            quranRepository.getCacheSizeBytes() +
-            hadithRepository.getCacheSizeBytes() +
-            AdhanAudioPlayer.getCacheSizeBytes(appContext)
-        val updatedAdhanIds = PrayerAlertSound.entries
-            .filter { it.isAdhanAudio && AdhanAudioPlayer.isCached(appContext, it) }
-            .map { it.id }
-            .toSet()
-        _uiState.update {
-            it.copy(
-                savedMasjidsCount = savedCount,
-                offlineStorageBytes = totalBytes,
-                cachedAdhanIds = updatedAdhanIds
+        offlineStatsJob?.cancel()
+        offlineStatsJob = viewModelScope.launch(Dispatchers.IO) {
+            val savedCount = repository.getSavedMasjidsCount()
+            val areaSaved = OfflineMapTileCache.isAreaOfflineSaved(appContext)
+            val cachedQuranEditions = quranRepository.getFullyCachedTranslationIds().size
+            val cachedTafsirMap = quranRepository.getCachedTafsirSurahsById()
+            val cachedAudioMap = audioPlayer.getCachedAudioSurahsCountByReciterId()
+            val cachedHadithIds = hadithRepository.getOfflineReadyBookIds()
+            val totalBytes = OfflineMapTileCache.getTileCacheSizeBytes(appContext) +
+                repository.getCacheSizeBytes() +
+                quranRepository.getCacheSizeBytes() +
+                hadithRepository.getCacheSizeBytes() +
+                AdhanAudioPlayer.getCacheSizeBytes(appContext)
+            val updatedAdhanIds = PrayerAlertSound.entries
+                .filter { it.isAdhanAudio && AdhanAudioPlayer.isCached(appContext, it) }
+                .map { it.id }
+                .toSet()
+            val libStatus = OfflineLibraryStatus(
+                areaSaved = areaSaved,
+                cachedQuranEditionsCount = cachedQuranEditions,
+                totalQuranEditionsCount = QuranTranslationOption.entries.size,
+                cachedTafsirSurahsById = cachedTafsirMap,
+                cachedAudioSurahsByReciterId = cachedAudioMap,
+                cachedHadithBookIds = cachedHadithIds,
+                totalHadithBooksCount = HadithCatalog.top21Books.size,
+                cachedAdhanCount = updatedAdhanIds.size,
+                totalAdhanCount = PrayerAlertSound.entries.count { it.isAdhanAudio }
             )
+            _uiState.update {
+                it.copy(
+                    savedMasjidsCount = savedCount,
+                    offlineStorageBytes = totalBytes,
+                    cachedAdhanIds = updatedAdhanIds,
+                    offlineLibraryStatus = libStatus
+                )
+            }
         }
     }
 
@@ -1424,6 +1545,9 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
                         it.copy(areaTileProgressText = "Downloading map tiles ($done / $total)…")
                     }
                 }
+                if (tilesResult.downloadedTiles > 0) {
+                    OfflineMapTileCache.markAreaOfflineSaved(appContext)
+                }
                 refreshOfflineStats()
                 _uiState.update {
                     it.copy(
@@ -1444,7 +1568,196 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    fun cancelOfflineBatchDownload() {
+        offlineBatchJob?.cancel()
+        offlineBatchJob = null
+        _uiState.update {
+            it.copy(
+                isDownloadingOfflineBatch = false,
+                offlineBatchProgressText = null
+            )
+        }
+        refreshOfflineStats()
+    }
+
+    fun downloadSelectedOfflinePacks(
+        selection: OfflineDownloadSelection,
+        onStepSynced: () -> Unit = {}
+    ) {
+        if (!_uiState.value.isOnline) {
+            _uiState.update {
+                it.copy(errorMessage = "Connect to the internet to download offline packs.")
+            }
+            return
+        }
+        if (_uiState.value.isDownloadingOfflineBatch) return
+
+        offlineBatchJob?.cancel()
+        offlineBatchJob = viewModelScope.launch {
+            val status = _uiState.value.offlineLibraryStatus
+            val selectedTafsirs = QuranTafsirOption.entries.filter {
+                selection.selectedTafsirIds.contains(it.id) && !status.isTafsirComplete(it)
+            }
+            val selectedReciters = QuranReciterOption.entries.filter {
+                selection.selectedReciterIds.contains(it.id) && !status.isReciterComplete(it)
+            }
+            val needMap = selection.includeAreaMap && !status.areaSaved
+            val pendingQuranEditions = if (selection.includeQuranText) {
+                QuranTranslationOption.entries.filter {
+                    quranRepository.getCachedSurahNumbers(it.editionId).size < 114
+                }
+            } else {
+                emptyList()
+            }
+            val needHadith = selection.includeHadithBooks && !status.isAllHadithComplete
+            val needAdhan = selection.includeAdhanAlerts && !status.isAllAdhanComplete
+
+            val totalSteps = (if (needMap) 1 else 0) +
+                pendingQuranEditions.size +
+                selectedTafsirs.size +
+                (if (needHadith) 1 else 0) +
+                (if (needAdhan) 1 else 0) +
+                selectedReciters.size
+
+            if (totalSteps == 0) {
+                _uiState.update {
+                    it.copy(errorMessage = "Everything selected is already downloaded offline.")
+                }
+                return@launch
+            }
+
+            var completedSteps = 0
+            fun updateBatchProgress(label: String, subFraction: Float = 0f) {
+                val frac = ((completedSteps + subFraction.coerceIn(0f, 1f)) / totalSteps.toFloat())
+                    .coerceIn(0f, 1f)
+                _uiState.update {
+                    it.copy(
+                        isDownloadingOfflineBatch = true,
+                        offlineBatchProgressFraction = frac,
+                        offlineBatchProgressText = label
+                    )
+                }
+            }
+
+            var missingLocationForMap = false
+            try {
+                updateBatchProgress("Preparing offline download…", 0f)
+
+                if (needMap) {
+                    val state = _uiState.value
+                    val mapPoint = state.userLocation
+                        ?: state.mapCenter
+                        ?: locationProvider.getCurrentOrLastLocation()
+                    if (mapPoint != null) {
+                        updateBatchProgress("Saving nearby masjids & routes…", 0.1f)
+                        repository.cacheNearbyMasjidsAndRoutesOffline(
+                            center = mapPoint,
+                            method = state.calculationMethod,
+                            madhab = state.asrMadhab,
+                            radiusMeters = state.searchRadiusKm * 1000.0
+                        )
+                        val tilesResult = OfflineMapTileCache.downloadAreaTiles(
+                            context = appContext,
+                            center = mapPoint,
+                            radiusKm = 4.0
+                        ) { done, total ->
+                            val sub = if (total > 0) done.toFloat() / total.toFloat() else 0f
+                            updateBatchProgress("Map tiles ($done / $total)…", 0.2f + 0.8f * sub)
+                        }
+                        if (tilesResult.downloadedTiles > 0) {
+                            OfflineMapTileCache.markAreaOfflineSaved(appContext)
+                        }
+                    } else {
+                        missingLocationForMap = true
+                    }
+                    completedSteps++
+                    refreshOfflineStats()
+                    onStepSynced()
+                }
+
+                for (edition in pendingQuranEditions) {
+                    updateBatchProgress("Qur'an (${edition.shortLabel})…", 0f)
+                    quranRepository.downloadCompleteEditionOffline(edition) { done, _ ->
+                        updateBatchProgress("Qur'an ${edition.shortLabel} ($done / 114)…", done / 114f)
+                    }
+                    completedSteps++
+                    refreshOfflineStats()
+                    onStepSynced()
+                }
+
+                for (tafsir in selectedTafsirs) {
+                    updateBatchProgress("Tafsir ${tafsir.shortLabel}…", 0f)
+                    quranRepository.downloadCompleteTafsirOffline(tafsir) { done, _ ->
+                        updateBatchProgress("Tafsir ${tafsir.shortLabel} ($done / 114 Surahs)…", done / 114f)
+                    }
+                    completedSteps++
+                    refreshOfflineStats()
+                    onStepSynced()
+                }
+
+                if (needHadith) {
+                    updateBatchProgress("Hadith Library (21 books)…", 0f)
+                    hadithRepository.downloadAllBooksOffline { done, total, bookTitle ->
+                        val sub = if (total > 0) done.toFloat() / total.toFloat() else 0f
+                        updateBatchProgress("Hadith: $bookTitle ($done / $total)…", sub)
+                    }
+                    completedSteps++
+                    refreshOfflineStats()
+                    onStepSynced()
+                }
+
+                if (needAdhan) {
+                    val adhanSounds = PrayerAlertSound.entries.filter { it.isAdhanAudio }
+                    adhanSounds.forEachIndexed { idx, sound ->
+                        updateBatchProgress("Adhan alert: ${sound.displayName}…", idx.toFloat() / adhanSounds.size.toFloat())
+                        AdhanAudioPlayer.downloadAndCache(appContext, sound)
+                    }
+                    completedSteps++
+                    refreshOfflineStats()
+                    onStepSynced()
+                }
+
+                for (reciter in selectedReciters) {
+                    updateBatchProgress("Recitation: ${reciter.shortLabel}…", 0f)
+                    audioPlayer.downloadFullReciterAudioOffline(reciter) { done, total, surahName ->
+                        val sub = if (total > 0) done.toFloat() / total.toFloat() else 0f
+                        updateBatchProgress("${reciter.shortLabel} · $surahName ($done / $total)…", sub)
+                    }
+                    completedSteps++
+                    refreshOfflineStats()
+                    onStepSynced()
+                }
+
+                refreshOfflineStats()
+                onStepSynced()
+                _uiState.update {
+                    it.copy(
+                        isDownloadingOfflineBatch = false,
+                        offlineBatchProgressFraction = 1f,
+                        offlineBatchProgressText = null,
+                        errorMessage = if (missingLocationForMap) {
+                            "Offline packs downloaded. Enable GPS or search a city to cache local map tiles."
+                        } else {
+                            "Offline download complete!"
+                        }
+                    )
+                }
+            } catch (t: Throwable) {
+                refreshOfflineStats()
+                onStepSynced()
+                _uiState.update {
+                    it.copy(
+                        isDownloadingOfflineBatch = false,
+                        offlineBatchProgressText = null,
+                        errorMessage = t.message ?: "Offline download paused. Connect to the internet and resume anytime."
+                    )
+                }
+            }
+        }
+    }
+
     fun clearAllOfflineCaches() {
+        offlineBatchJob?.cancel()
         QuranPlaybackController.getInstance(appContext).stopAudio()
         OfflineMapTileCache.clearTileCache(appContext)
         repository.clearOfflineMasjidCache()
@@ -1454,6 +1767,9 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
         refreshOfflineStats()
         _uiState.update {
             it.copy(
+                isDownloadingOfflineBatch = false,
+                offlineBatchProgressFraction = 0f,
+                offlineBatchProgressText = null,
                 cachedAdhanIds = emptySet(),
                 errorMessage = "Offline caches cleared."
             )
@@ -1685,6 +2001,60 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setTajwidEnabled(enabled: Boolean) {
         viewModelScope.launch { prefs.setTajwidEnabled(enabled) }
+    }
+
+    fun startInteractiveWalkthrough() {
+        _uiState.update { current ->
+            current.copy(
+                currentTab = current.onboardingTab,
+                viewMode = if (current.onboardingTab == MainTab.MASJIDS) ViewMode.MAP else current.viewMode,
+                isGuidedNavActive = if (current.onboardingTab == MainTab.MASJIDS) false else current.isGuidedNavActive,
+                showSettingsSheet = false,
+                showOfflineSheet = false,
+                onboardingStage = OnboardingStage.WALKTHROUGH
+            )
+        }
+    }
+
+    fun completeOrSkipOnboarding() {
+        val finishedTab = _uiState.value.onboardingTab
+        _uiState.update { current ->
+            current.copy(
+                onboardingStage = OnboardingStage.NONE,
+                hasCompletedHomeOnboarding = current.hasCompletedHomeOnboarding || finishedTab == MainTab.HOME,
+                hasCompletedMasjidsOnboarding = current.hasCompletedMasjidsOnboarding || finishedTab == MainTab.MASJIDS,
+                hasCompletedQuranOnboarding = current.hasCompletedQuranOnboarding || finishedTab == MainTab.QURAN,
+                hasCompletedHadithOnboarding = current.hasCompletedHadithOnboarding || finishedTab == MainTab.HADITH
+            )
+        }
+        viewModelScope.launch {
+            when (finishedTab) {
+                MainTab.HOME -> prefs.setHasCompletedOnboarding(true)
+                MainTab.MASJIDS -> prefs.setHasCompletedMasjidsOnboarding(true)
+                MainTab.QURAN -> prefs.setHasCompletedQuranOnboarding(true)
+                MainTab.HADITH -> prefs.setHasCompletedHadithOnboarding(true)
+            }
+        }
+    }
+
+    fun replayOnboardingGuide(tab: MainTab = _uiState.value.currentTab) {
+        _uiState.update {
+            it.copy(
+                currentTab = tab,
+                onboardingTab = tab,
+                showSettingsSheet = false,
+                showOfflineSheet = false,
+                onboardingStage = OnboardingStage.SLIDESHOW
+            )
+        }
+    }
+
+    fun openLegalSheet() {
+        _uiState.update { it.copy(showLegalSheet = true) }
+    }
+
+    fun closeLegalSheet() {
+        _uiState.update { it.copy(showLegalSheet = false) }
     }
 
     fun clearError() {
