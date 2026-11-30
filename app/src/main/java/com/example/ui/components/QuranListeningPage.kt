@@ -58,6 +58,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -66,10 +67,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.domain.JuzCatalog
@@ -530,16 +533,31 @@ fun QuranListeningPage(
                             )
 
                             if (!uiState.arabicOnlyMode) {
+                                val isRtlTranslation = (content?.translation ?: uiState.selectedTranslation).isRtl
                                 HorizontalDivider(
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
                                 )
-                                Text(
-                                    text = currentVerse.englishText,
-                                    fontFamily = reading.englishFontFamily,
-                                    fontSize = reading.englishFontSizeSp.sp,
-                                    lineHeight = (reading.englishFontSizeSp * 1.52f).sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                if (isRtlTranslation) {
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                                        Text(
+                                            text = currentVerse.englishText,
+                                            fontSize = (reading.englishFontSizeSp + 2f).sp,
+                                            lineHeight = ((reading.englishFontSizeSp + 2f) * 1.7f).sp,
+                                            textAlign = TextAlign.Start,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = currentVerse.englishText,
+                                        fontFamily = reading.englishFontFamily,
+                                        fontSize = reading.englishFontSizeSp.sp,
+                                        lineHeight = (reading.englishFontSizeSp * 1.52f).sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                                 Text(
                                     text = "Tip: Tap any Arabic word above for root & meaning · ${content?.translation?.shortLabel ?: uiState.selectedTranslation.shortLabel}",
                                     style = MaterialTheme.typography.labelSmall,
@@ -612,13 +630,28 @@ fun QuranListeningPage(
                                 modifier = Modifier.fillMaxWidth()
                             )
                             if (!uiState.arabicOnlyMode) {
-                                Text(
-                                    text = nextVerse.englishText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                val isRtlTranslation = (content?.translation ?: uiState.selectedTranslation).isRtl
+                                if (isRtlTranslation) {
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                                        Text(
+                                            text = nextVerse.englishText,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = nextVerse.englishText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                             }
                         }
                     }

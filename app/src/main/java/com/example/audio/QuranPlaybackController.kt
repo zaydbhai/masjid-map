@@ -21,7 +21,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class QuranPlaybackSnapshot(
     val playingSurah: Int? = null,
@@ -52,6 +54,7 @@ class QuranPlaybackController private constructor(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private var playJob: Job? = null
+    private var prefetchJob: Job? = null
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var pausedByTransientFocusLoss = false
@@ -230,7 +233,16 @@ class QuranPlaybackController private constructor(context: Context) {
     }
 
     fun toggleAutoAdvance() {
-        _snapshot.update { it.copy(autoAdvanceAyah = !it.autoAdvanceAyah) }
+        val nextValue = !_snapshot.value.autoAdvanceAyah
+        _snapshot.update { it.copy(autoAdvanceAyah = nextValue) }
+        val st = _snapshot.value
+        val surah = st.playingSurah
+        val ayah = st.playingAyah
+        if (nextValue && surah != null && ayah != null && st.isPlaying) {
+            scheduleLookaheadPrefetch(surah, ayah, st.reciter)
+        } else if (!nextValue) {
+            prefetchJob?.cancel()
+        }
     }
 
     fun setSleepTimer(option: SleepTimerOption) {
@@ -271,6 +283,7 @@ class QuranPlaybackController private constructor(context: Context) {
 
     fun stopAudio() {
         playJob?.cancel()
+        prefetchJob?.cancel()
         progressJob?.cancel()
         sleepTimerJob?.cancel()
         pausedByTransientFocusLoss = false
@@ -303,18 +316,20 @@ class QuranPlaybackController private constructor(context: Context) {
         reciter: QuranReciterOption = _snapshot.value.reciter
     ) {
         playJob?.cancel()
+        prefetchJob?.cancel()
         progressJob?.cancel()
         val surahInfo = SurahCatalog.byNumber(surahNumber)
         val safeAyah = ayahNumber.coerceIn(1, surahInfo.ayahCount)
 
         playJob = scope.launch {
+            val alreadyCached = audioPlayer.isAyahCached(reciter, surahNumber, safeAyah)
             _snapshot.update {
                 it.copy(
                     playingSurah = surahNumber,
                     playingAyah = safeAyah,
                     reciter = reciter,
                     isPlaying = false,
-                    isBuffering = true,
+                    isBuffering = !alreadyCached,
                     progressFraction = 0f,
                     positionMs = 0L,
                     durationMs = 0L,
@@ -341,12 +356,12 @@ class QuranPlaybackController private constructor(context: Context) {
                         }
                         startProgressTicker()
                         syncServiceState()
+                        scheduleLookaheadPrefetch(surahNumber, safeAyah, reciter)
                     },
                     onCompletion = {
                         progressJob?.cancel()
                         val st = _snapshot.value
                         if (safeAyah >= surahInfo.ayahCount && st.sleepTimerOption == SleepTimerOption.END_OF_SURAH) {
-                            // Completed Surah and user requested End-of-Surah sleep timer
                             stopAudio()
                         } else if (st.autoAdvanceAyah) {
                             if (safeAyah < surahInfo.ayahCount) {
@@ -398,6 +413,8 @@ class QuranPlaybackController private constructor(context: Context) {
                         syncServiceState()
                     }
                 )
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
             } catch (t: Throwable) {
                 _snapshot.update {
                     it.copy(
@@ -407,6 +424,40 @@ class QuranPlaybackController private constructor(context: Context) {
                     )
                 }
                 syncServiceState()
+            }
+        }
+    }
+
+    private fun scheduleLookaheadPrefetch(
+        surahNumber: Int,
+        currentAyah: Int,
+        reciter: QuranReciterOption
+    ) {
+        prefetchJob?.cancel()
+        val surahInfo = SurahCatalog.byNumber(surahNumber)
+        if (!_snapshot.value.autoAdvanceAyah || currentAyah >= surahInfo.ayahCount) return
+
+        prefetchJob = scope.launch(Dispatchers.IO) {
+            val nextAyah = currentAyah + 1
+            runCatching {
+                val nextFile = audioPlayer.ensureAyahAudioCached(reciter, surahNumber, nextAyah)
+                if (!isActive) return@runCatching
+                withContext(Dispatchers.Main.immediate) {
+                    val cur = _snapshot.value
+                    if (cur.playingSurah == surahNumber &&
+                        cur.playingAyah == currentAyah &&
+                        cur.reciter == reciter &&
+                        cur.autoAdvanceAyah
+                    ) {
+                        audioPlayer.prepareNextLocalFile(nextFile, cur.playbackSpeed)
+                    }
+                }
+            }
+            val secondNext = currentAyah + 2
+            if (isActive && secondNext <= surahInfo.ayahCount) {
+                runCatching {
+                    audioPlayer.ensureAyahAudioCached(reciter, surahNumber, secondNext)
+                }
             }
         }
     }

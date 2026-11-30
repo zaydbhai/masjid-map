@@ -306,16 +306,32 @@ fun QuranTafsirSheet(
                             modifier = Modifier.fillMaxWidth()
                         )
                         if (verse.englishText.isNotBlank()) {
+                            val isUrduTranslation = verse.englishText.any {
+                                it in '\u0600'..'\u06FF' || it in '\u0750'..'\u077F'
+                            }
                             HorizontalDivider(
                                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                             )
-                            Text(
-                                text = verse.englishText,
-                                fontFamily = reading.englishFontFamily,
-                                fontSize = (reading.englishFontSizeSp - 1f).coerceAtLeast(13f).sp,
-                                lineHeight = ((reading.englishFontSizeSp - 1f).coerceAtLeast(13f) * 1.48f).sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            if (isUrduTranslation) {
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                                    Text(
+                                        text = verse.englishText,
+                                        fontSize = (reading.englishFontSizeSp + 1f).coerceAtLeast(15f).sp,
+                                        lineHeight = ((reading.englishFontSizeSp + 1f).coerceAtLeast(15f) * 1.65f).sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = verse.englishText,
+                                    fontFamily = reading.englishFontFamily,
+                                    fontSize = (reading.englishFontSizeSp - 1f).coerceAtLeast(13f).sp,
+                                    lineHeight = ((reading.englishFontSizeSp - 1f).coerceAtLeast(13f) * 1.48f).sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
                 }

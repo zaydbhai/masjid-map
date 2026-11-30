@@ -17,9 +17,9 @@ enum class OfflinePackCategory(
     ),
     QURAN_TEXT(
         id = "quran_text",
-        title = "Complete Qur'an Text (All 6 Translations)",
-        subtitle = "Uthmani Arabic + all 6 English translations (114 Surahs each)",
-        baseEstimatedMb = 13.5
+        title = "Complete Qur'an Text (All 9 Translations)",
+        subtitle = "Uthmani Arabic + 6 English & 3 Urdu translations (114 Surahs each)",
+        baseEstimatedMb = 20.0
     ),
     ALL_TAFSIRS(
         id = "tafsirs",

@@ -35,6 +35,10 @@ class QuranAudioPlayer(private val context: Context) {
     private var mediaPlayer: MediaPlayer? = null
     private var prepared = false
 
+    private var standbyPlayer: MediaPlayer? = null
+    private var standbyPrepared = false
+    private var standbyPath: String? = null
+
     fun localAyahFile(reciter: QuranReciterOption, surahNumber: Int, ayahNumber: Int): File {
         val dir = File(audioCacheRoot, reciter.id).apply { mkdirs() }
         val code = SurahCatalog.everyAyahCode(surahNumber, ayahNumber)
@@ -131,35 +135,54 @@ class QuranAudioPlayer(private val context: Context) {
         }
 
         val urls = buildCandidateAudioUrls(reciter, surahNumber, ayahNumber)
+        val permanentlyMissing = HashSet<String>()
         var lastError: Throwable? = null
 
-        for (url in urls) {
-            val tmpFile = File(target.parentFile, "${target.name}.tmp")
-            try {
-                val req = Request.Builder().url(url).build()
-                NetworkClients.okHttpClient.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        throw IllegalStateException("HTTP ${resp.code} from audio CDN")
+        for (attempt in 0 until 2) {
+            if (attempt > 0) {
+                kotlinx.coroutines.delay(350L * attempt)
+            }
+            for (url in urls) {
+                if (permanentlyMissing.contains(url)) continue
+                kotlin.coroutines.coroutineContext.let { ctx ->
+                    if (ctx[kotlinx.coroutines.Job]?.isActive == false) {
+                        throw kotlinx.coroutines.CancellationException()
                     }
-                    val body = resp.body ?: throw IllegalStateException("Empty audio response")
-                    body.byteStream().use { input ->
-                        FileOutputStream(tmpFile).use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-                    if (tmpFile.length() <= MIN_VALID_MP3_BYTES) {
-                        throw IllegalStateException("Corrupt or empty MP3 payload")
-                    }
-                    if (target.exists()) target.delete()
-                    if (!tmpFile.renameTo(target)) {
-                        tmpFile.copyTo(target, overwrite = true)
-                        tmpFile.delete()
-                    }
-                    return@withContext target
                 }
-            } catch (t: Throwable) {
-                runCatching { tmpFile.delete() }
-                lastError = t
+                val tmpFile = File(target.parentFile, "${target.name}.${Thread.currentThread().id}.tmp")
+                try {
+                    val req = Request.Builder().url(url).build()
+                    NetworkClients.downloadOkHttpClient.newCall(req).execute().use { resp ->
+                        if (resp.code == 404 || resp.code == 410) {
+                            permanentlyMissing.add(url)
+                            throw IllegalStateException("HTTP ${resp.code} from audio CDN")
+                        }
+                        if (!resp.isSuccessful) {
+                            throw IllegalStateException("HTTP ${resp.code} from audio CDN")
+                        }
+                        val body = resp.body ?: throw IllegalStateException("Empty audio response")
+                        body.byteStream().use { input ->
+                            FileOutputStream(tmpFile).use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                        if (tmpFile.length() <= MIN_VALID_MP3_BYTES) {
+                            throw IllegalStateException("Corrupt or empty MP3 payload")
+                        }
+                        if (target.exists()) target.delete()
+                        if (!tmpFile.renameTo(target)) {
+                            tmpFile.copyTo(target, overwrite = true)
+                            tmpFile.delete()
+                        }
+                        return@withContext target
+                    }
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    runCatching { tmpFile.delete() }
+                    throw ce
+                } catch (t: Throwable) {
+                    runCatching { tmpFile.delete() }
+                    lastError = t
+                }
             }
         }
         throw lastError ?: IllegalStateException("Unable to load recitation audio offline or online.")
@@ -171,20 +194,62 @@ class QuranAudioPlayer(private val context: Context) {
         ayahCount: Int,
         onProgress: (completedAyahs: Int, totalAyahs: Int) -> Unit
     ): Int = withContext(Dispatchers.IO) {
-        val completed = AtomicInteger(0)
-        val semaphore = Semaphore(4)
+        val missingAyahs = ArrayList<Int>()
+        var cachedInitial = 0
+        for (ayah in 1..ayahCount) {
+            if (isAyahCached(reciter, surahNumber, ayah)) {
+                cachedInitial++
+            } else {
+                missingAyahs.add(ayah)
+            }
+        }
+        val completed = AtomicInteger(cachedInitial)
+        if (cachedInitial > 0) {
+            onProgress(cachedInitial, ayahCount)
+        }
+        if (missingAyahs.isEmpty()) {
+            return@withContext ayahCount
+        }
+
+        val semaphore = Semaphore(3)
+        val failedAyahs = java.util.Collections.synchronizedList(ArrayList<Int>())
         coroutineScope {
-            (1..ayahCount).map { ayah ->
+            missingAyahs.map { ayah ->
                 async {
                     semaphore.withPermit {
-                        ensureAyahAudioCached(reciter, surahNumber, ayah)
-                        val done = completed.incrementAndGet()
-                        onProgress(done, ayahCount)
+                        try {
+                            ensureAyahAudioCached(reciter, surahNumber, ayah)
+                            val done = completed.incrementAndGet()
+                            onProgress(done.coerceAtMost(ayahCount), ayahCount)
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            failedAyahs.add(ayah)
+                        }
                     }
                 }
             }.awaitAll()
         }
-        completed.get()
+
+        if (failedAyahs.isNotEmpty()) {
+            kotlinx.coroutines.delay(700L)
+            var lastErr: Throwable? = null
+            for (ayah in failedAyahs.sorted()) {
+                try {
+                    ensureAyahAudioCached(reciter, surahNumber, ayah)
+                    val done = completed.incrementAndGet()
+                    onProgress(done.coerceAtMost(ayahCount), ayahCount)
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    lastErr = t
+                }
+            }
+            if (lastErr != null && !isSurahAudioComplete(reciter, surahNumber, ayahCount)) {
+                throw lastErr
+            }
+        }
+        completed.get().coerceAtMost(ayahCount)
     }
 
     suspend fun downloadEssentialSurahsAudioOffline(
@@ -207,18 +272,116 @@ class QuranAudioPlayer(private val context: Context) {
 
     suspend fun downloadFullReciterAudioOffline(
         reciter: QuranReciterOption,
+        onAyahProgress: ((doneAyahs: Int, totalAyahs: Int, currentSurahName: String) -> Unit)? = null,
         onProgress: (completedSurahs: Int, totalSurahs: Int, currentSurahName: String) -> Unit
     ): Int = withContext(Dispatchers.IO) {
-        val total = SurahCatalog.surahs.size
+        val totalSurahs = SurahCatalog.surahs.size
+        val totalAyahsAll = SurahCatalog.surahs.sumOf { it.ayahCount }.coerceAtLeast(1)
+        val priorAyahs = IntArray(totalSurahs)
+        var acc = 0
+        for (idx in SurahCatalog.surahs.indices) {
+            priorAyahs[idx] = acc
+            acc += SurahCatalog.surahs[idx].ayahCount
+        }
+
         var doneSurahs = 0
-        for (info in SurahCatalog.surahs) {
-            if (!isSurahAudioComplete(reciter, info.number, info.ayahCount)) {
-                downloadSurahAudioOffline(reciter, info.number, info.ayahCount) { _, _ -> }
+        val failedSurahs = ArrayList<Int>()
+        for ((idx, info) in SurahCatalog.surahs.withIndex()) {
+            try {
+                if (!isSurahAudioComplete(reciter, info.number, info.ayahCount)) {
+                    downloadSurahAudioOffline(reciter, info.number, info.ayahCount) { doneInSurah, _ ->
+                        onAyahProgress?.invoke(
+                            (priorAyahs[idx] + doneInSurah).coerceAtMost(totalAyahsAll),
+                            totalAyahsAll,
+                            info.nameEnglish
+                        )
+                    }
+                } else {
+                    onAyahProgress?.invoke(
+                        (priorAyahs[idx] + info.ayahCount).coerceAtMost(totalAyahsAll),
+                        totalAyahsAll,
+                        info.nameEnglish
+                    )
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                failedSurahs.add(idx)
             }
             doneSurahs++
-            onProgress(doneSurahs, total, info.nameEnglish)
+            onProgress(doneSurahs, totalSurahs, info.nameEnglish)
+        }
+
+        // Recovery pass for any transiently failed Surahs
+        if (failedSurahs.isNotEmpty()) {
+            kotlinx.coroutines.delay(1_000L)
+            var lastError: Throwable? = null
+            for (idx in failedSurahs) {
+                val info = SurahCatalog.surahs[idx]
+                if (isSurahAudioComplete(reciter, info.number, info.ayahCount)) continue
+                try {
+                    downloadSurahAudioOffline(reciter, info.number, info.ayahCount) { doneInSurah, _ ->
+                        onAyahProgress?.invoke(
+                            (priorAyahs[idx] + doneInSurah).coerceAtMost(totalAyahsAll),
+                            totalAyahsAll,
+                            "${info.nameEnglish} (retry)"
+                        )
+                    }
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    lastError = t
+                }
+            }
+            if (lastError != null && getFullAudioCachedSurahNumbers(reciter).size < totalSurahs) {
+                throw lastError
+            }
         }
         doneSurahs
+    }
+
+    /**
+     * Pre-decodes the next Ayah on a standby MediaPlayer so transitioning when the current
+     * Ayah finishes takes only a few milliseconds without re-buffering gaps.
+     */
+    fun prepareNextLocalFile(file: File, speed: Float) {
+        if (!file.exists() || file.length() <= MIN_VALID_MP3_BYTES) return
+        if (standbyPath == file.absolutePath && standbyPlayer != null) return
+        releaseStandbyPlayer()
+        val path = file.absolutePath
+        standbyPath = path
+        runCatching {
+            val nextMp = MediaPlayer().apply {
+                setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .build()
+                )
+                setDataSource(path)
+                setOnPreparedListener { mp ->
+                    if (standbyPlayer === mp && standbyPath == path) {
+                        standbyPrepared = true
+                        applySpeed(mp, speed)
+                    } else {
+                        runCatching { mp.release() }
+                    }
+                }
+                setOnErrorListener { mp, _, _ ->
+                    if (standbyPlayer === mp) {
+                        releaseStandbyPlayer()
+                    } else {
+                        runCatching { mp.release() }
+                    }
+                    true
+                }
+                prepareAsync()
+            }
+            standbyPlayer = nextMp
+        }.onFailure {
+            releaseStandbyPlayer()
+        }
     }
 
     fun playLocalFile(
@@ -228,6 +391,37 @@ class QuranAudioPlayer(private val context: Context) {
         onCompletion: () -> Unit,
         onError: (String) -> Unit
     ) {
+        val targetPath = file.absolutePath
+        val readyStandby = standbyPlayer
+        if (readyStandby != null && standbyPrepared && standbyPath == targetPath) {
+            standbyPlayer = null
+            standbyPrepared = false
+            standbyPath = null
+            stopActiveOnly()
+            try {
+                readyStandby.setOnPreparedListener(null)
+                readyStandby.setOnCompletionListener {
+                    prepared = false
+                    onCompletion()
+                }
+                readyStandby.setOnErrorListener { _, what, extra ->
+                    prepared = false
+                    onError("Audio playback error ($what/$extra)")
+                    true
+                }
+                mediaPlayer = readyStandby
+                prepared = true
+                applySpeed(readyStandby, speed)
+                readyStandby.start()
+                onPrepared(readyStandby.duration.coerceAtLeast(1))
+                return
+            } catch (_: Throwable) {
+                runCatching { readyStandby.release() }
+                mediaPlayer = null
+                prepared = false
+            }
+        }
+
         stop()
         try {
             val player = MediaPlayer().apply {
@@ -238,7 +432,7 @@ class QuranAudioPlayer(private val context: Context) {
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .build()
                 )
-                setDataSource(file.absolutePath)
+                setDataSource(targetPath)
                 setOnPreparedListener { mp ->
                     prepared = true
                     applySpeed(mp, speed)
@@ -283,9 +477,14 @@ class QuranAudioPlayer(private val context: Context) {
     }
 
     fun setSpeed(speed: Float) {
-        val mp = mediaPlayer ?: return
-        if (!prepared) return
-        applySpeed(mp, speed)
+        val mp = mediaPlayer
+        if (mp != null && prepared) {
+            applySpeed(mp, speed)
+        }
+        val standby = standbyPlayer
+        if (standby != null && standbyPrepared) {
+            applySpeed(standby, speed)
+        }
     }
 
     fun seekTo(positionMs: Int) {
@@ -309,7 +508,7 @@ class QuranAudioPlayer(private val context: Context) {
         if (prepared) mediaPlayer?.duration ?: 0 else 0
     }.getOrDefault(0)
 
-    fun stop() {
+    private fun stopActiveOnly() {
         prepared = false
         val old = mediaPlayer
         mediaPlayer = null
@@ -320,6 +519,22 @@ class QuranAudioPlayer(private val context: Context) {
             runCatching { old.reset() }
             runCatching { old.release() }
         }
+    }
+
+    private fun releaseStandbyPlayer() {
+        standbyPrepared = false
+        standbyPath = null
+        val old = standbyPlayer
+        standbyPlayer = null
+        if (old != null) {
+            runCatching { old.reset() }
+            runCatching { old.release() }
+        }
+    }
+
+    fun stop() {
+        stopActiveOnly()
+        releaseStandbyPlayer()
     }
 
     fun release() {
@@ -360,8 +575,23 @@ class QuranAudioPlayer(private val context: Context) {
             val urls = LinkedHashSet<String>()
             urls.add("https://cdn.islamic.network/quran/audio/${reciter.preferredBitrate}/${reciter.islamicNetworkEdition}/$globalAyah.mp3")
             urls.add("https://cdn.islamic.network/quran/audio/128/${reciter.islamicNetworkEdition}/$globalAyah.mp3")
+            urls.add("https://cdn.islamic.network/quran/audio/192/${reciter.islamicNetworkEdition}/$globalAyah.mp3")
             urls.add("https://cdn.islamic.network/quran/audio/64/${reciter.islamicNetworkEdition}/$globalAyah.mp3")
             urls.add("https://everyayah.com/data/${reciter.everyAyahFolder}/$code.mp3")
+            when (reciter) {
+                QuranReciterOption.MISHARY_ALAFASY -> {
+                    urls.add("https://everyayah.com/data/Alafasy_64kbps/$code.mp3")
+                }
+                QuranReciterOption.AL_HUSARY -> {
+                    urls.add("https://everyayah.com/data/Husary_64kbps/$code.mp3")
+                }
+                QuranReciterOption.ABDUL_BASIT -> {
+                    urls.add("https://everyayah.com/data/Abdul_Basit_Murattal_192kbps/$code.mp3")
+                    urls.add("https://everyayah.com/data/Abdul_Basit_Murattal_64kbps/$code.mp3")
+                }
+                QuranReciterOption.URDU_SHAMSHAD_KHAN,
+                QuranReciterOption.ENGLISH_IBRAHIM_WALK -> Unit
+            }
             return urls.toList()
         }
     }

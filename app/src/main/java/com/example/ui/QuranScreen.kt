@@ -10,7 +10,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,19 +38,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.OfflinePin
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
@@ -60,6 +66,9 @@ import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.Bedtime
+import com.example.domain.QuranTajwidEngine
+import com.example.domain.QuranWordToken
+import com.example.domain.TajwidPalette
 import com.example.ui.components.TappableTajwidArabicText
 import com.example.ui.components.walkthroughTarget
 import androidx.compose.material3.CircularProgressIndicator
@@ -71,6 +80,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
@@ -80,6 +90,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -92,11 +103,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -645,13 +666,30 @@ private fun QuranBookmarkRow(
                 )
             }
             if (bookmark.englishSnippet.isNotBlank()) {
-                Text(
-                    text = bookmark.englishSnippet,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
+                val isUrdu = remember(bookmark.englishSnippet) {
+                    bookmark.englishSnippet.any { it in '\u0600'..'\u06FF' || it in '\u0750'..'\u077F' }
+                }
+                if (isUrdu) {
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                        Text(
+                            text = bookmark.englishSnippet,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                } else {
+                    Text(
+                        text = bookmark.englishSnippet,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
     }
@@ -691,13 +729,30 @@ private fun QuranSearchHitRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth()
             )
-            Text(
-                text = hit.englishText,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            val isUrdu = remember(hit.englishText) {
+                hit.englishText.any { it in '\u0600'..'\u06FF' || it in '\u0750'..'\u077F' }
+            }
+            if (isUrdu) {
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    Text(
+                        text = hit.englishText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            } else {
+                Text(
+                    text = hit.englishText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
     }
 }
@@ -832,6 +887,9 @@ private fun SurahReaderView(
     var visibleAyah by remember(content.surah.number) {
         mutableIntStateOf(uiState.targetScrollAyah.coerceAtLeast(1))
     }
+    var selectedMushafAyah by remember(content.surah.number) {
+        mutableIntStateOf(uiState.targetScrollAyah.coerceIn(1, content.verses.size.coerceAtLeast(1)))
+    }
     val currentJuz = remember(surah.number, visibleAyah) {
         JuzCatalog.juzForAyah(surah.number, visibleAyah)
     }
@@ -858,10 +916,11 @@ private fun SurahReaderView(
         }
     }
 
-    LaunchedEffect(content.surah.number, uiState.targetScrollAyah) {
+    LaunchedEffect(content.surah.number, uiState.targetScrollAyah, uiState.arabicOnlyMode) {
         if (content.verses.isNotEmpty()) {
-            if (uiState.targetScrollAyah <= 1) {
-                listState.scrollToItem(0)
+            selectedMushafAyah = uiState.targetScrollAyah.coerceIn(1, content.verses.size)
+            if (uiState.arabicOnlyMode || uiState.targetScrollAyah <= 1) {
+                listState.scrollToItem(if (uiState.arabicOnlyMode && uiState.targetScrollAyah > 1) 1 else 0)
             } else {
                 val verseIdx = content.verses.indexOfFirst { it.verse >= uiState.targetScrollAyah }
                 if (verseIdx >= 0) {
@@ -871,32 +930,49 @@ private fun SurahReaderView(
         }
     }
 
-    LaunchedEffect(uiState.playingSurah, uiState.playingAyah, content.surah.number) {
+    LaunchedEffect(uiState.playingSurah, uiState.playingAyah, content.surah.number, uiState.arabicOnlyMode) {
         val activeAyah = uiState.playingAyah
         if (uiState.playingSurah == content.surah.number && activeAyah != null && content.verses.isNotEmpty()) {
-            val verseIdx = content.verses.indexOfFirst { it.verse == activeAyah }
-            if (verseIdx >= 0) {
-                val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == verseIdx + 1 }
+            selectedMushafAyah = activeAyah.coerceIn(1, content.verses.size)
+            if (uiState.arabicOnlyMode) {
+                val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == 1 }
                 if (!visible) {
-                    listState.animateScrollToItem(verseIdx + 1)
+                    listState.animateScrollToItem(1)
+                }
+            } else {
+                val verseIdx = content.verses.indexOfFirst { it.verse == activeAyah }
+                if (verseIdx >= 0) {
+                    val visible = listState.layoutInfo.visibleItemsInfo.any { it.index == verseIdx + 1 }
+                    if (!visible) {
+                        listState.animateScrollToItem(verseIdx + 1)
+                    }
                 }
             }
         }
     }
 
-    LaunchedEffect(listState, content.surah.number) {
-        snapshotFlow { listState.firstVisibleItemIndex }
-            .distinctUntilChanged()
-            .collect { idx ->
-                val verseIndex = (idx - 1).coerceAtLeast(0)
-                val ayah = content.verses.getOrNull(verseIndex)?.verse ?: 1
-                visibleAyah = ayah
-                onAyahVisible(ayah)
-            }
+    LaunchedEffect(listState, content.surah.number, uiState.arabicOnlyMode) {
+        if (!uiState.arabicOnlyMode) {
+            snapshotFlow { listState.firstVisibleItemIndex }
+                .distinctUntilChanged()
+                .collect { idx ->
+                    val verseIndex = (idx - 1).coerceAtLeast(0)
+                    val ayah = content.verses.getOrNull(verseIndex)?.verse ?: 1
+                    visibleAyah = ayah
+                    onAyahVisible(ayah)
+                }
+        }
+    }
+
+    LaunchedEffect(selectedMushafAyah, uiState.arabicOnlyMode, content.surah.number) {
+        if (uiState.arabicOnlyMode) {
+            visibleAyah = selectedMushafAyah
+            onAyahVisible(selectedMushafAyah)
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Calm Architectural Reader Toolbar + Recitation Strip
+        // Calm Architectural Reader Toolbar + Compact Dropdown Strip
         Surface(
             color = MaterialTheme.colorScheme.surfaceContainerLowest
         ) {
@@ -986,30 +1062,14 @@ private fun SurahReaderView(
                     }
                 }
 
-                // Clean Recitation Language Segmented Control & Audio Actions
+                // Compact Audio, Language Dropdown & Reader Actions Row
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .walkthroughTarget("quran_reader_audio_bar")
-                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                        .padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                        RecitationLanguage.entries.forEachIndexed { index, lang ->
-                            SegmentedButton(
-                                selected = uiState.selectedReciter.language == lang,
-                                onClick = { onSelectLanguage(lang) },
-                                shape = SegmentedButtonDefaults.itemShape(
-                                    index = index,
-                                    count = RecitationLanguage.entries.size
-                                ),
-                                modifier = Modifier.testTag("recitation_lang_${lang.id}")
-                            ) {
-                                Text(lang.displayName, maxLines = 1)
-                            }
-                        }
-                    }
-
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1017,6 +1077,11 @@ private fun SurahReaderView(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        RecitationLanguageDropdownButton(
+                            selected = uiState.selectedReciter.language,
+                            onSelect = onSelectLanguage
+                        )
+
                         ReciterDropdownButton(
                             selected = uiState.selectedReciter,
                             cachedReciterIds = uiState.cachedAudioReciterIds,
@@ -1027,9 +1092,14 @@ private fun SurahReaderView(
                             currentJuz = currentJuz,
                             onJumpToJuz = { juz ->
                                 if (juz.startSurah == surah.number) {
-                                    val idx = content.verses.indexOfFirst { it.verse >= juz.startAyah }
-                                    if (idx >= 0) {
-                                        coroutineScope.launch { listState.scrollToItem(idx + 1) }
+                                    selectedMushafAyah = juz.startAyah.coerceIn(1, content.verses.size.coerceAtLeast(1))
+                                    if (uiState.arabicOnlyMode) {
+                                        coroutineScope.launch { listState.scrollToItem(1) }
+                                    } else {
+                                        val idx = content.verses.indexOfFirst { it.verse >= juz.startAyah }
+                                        if (idx >= 0) {
+                                            coroutineScope.launch { listState.scrollToItem(idx + 1) }
+                                        }
                                     }
                                 }
                                 onJumpToJuz(juz)
@@ -1217,211 +1287,467 @@ private fun SurahReaderView(
                 }
             }
 
-            items(content.verses, key = { it.verse }) { verse ->
-                val isBookmarked = bookmarkedKeys.contains(verse.chapter to verse.verse)
-                val isCurrentTrack = uiState.playingSurah == verse.chapter && uiState.playingAyah == verse.verse
-                val isThisPlaying = isCurrentTrack && uiState.isPlayingAudio
-                val isThisBuffering = isCurrentTrack && uiState.isBufferingAudio
+            if (uiState.arabicOnlyMode && content.verses.isNotEmpty()) {
+                item(key = "mushaf_continuous_card") {
+                    val activeVerse = content.verses.firstOrNull { it.verse == selectedMushafAyah }
+                        ?: content.verses.first()
+                    val isBookmarked = bookmarkedKeys.contains(activeVerse.chapter to activeVerse.verse)
+                    val isCurrentTrack = uiState.playingSurah == activeVerse.chapter &&
+                        uiState.playingAyah == activeVerse.verse
+                    val isThisPlaying = isCurrentTrack && uiState.isPlayingAudio
+                    val isThisBuffering = isCurrentTrack && uiState.isBufferingAudio
 
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = if (isCurrentTrack) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLowest
-                    },
-                    border = BorderStroke(
-                        width = if (isCurrentTrack) 1.5.dp else 1.dp,
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
                         color = if (isCurrentTrack) {
-                            MaterialTheme.colorScheme.primary
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
                         } else {
-                            borderColor
-                        }
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("ayah_card_${verse.verse}")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            MaterialTheme.colorScheme.surfaceContainerLowest
+                        },
+                        border = BorderStroke(
+                            width = if (isCurrentTrack) 1.5.dp else 1.dp,
+                            color = if (isCurrentTrack) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                borderColor
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("mushaf_continuous_card")
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text(
-                                        text = "${verse.chapter}:${verse.verse}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
-                                }
-                                if (isCurrentTrack) {
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.primary
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    if (content.verses.size > 1) {
+                                        IconButton(
+                                            onClick = {
+                                                selectedMushafAyah = (activeVerse.verse - 1).coerceAtLeast(1)
+                                            },
+                                            enabled = activeVerse.verse > 1,
+                                            modifier = Modifier.size(36.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Filled.GraphicEq,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onPrimary,
-                                                modifier = Modifier.size(12.dp)
-                                            )
-                                            Text(
-                                                text = uiState.selectedReciter.language.badge,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onPrimary
+                                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                                contentDescription = "Select previous Ayah",
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
                                     }
-                                }
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = { onTogglePlayAyah(verse.verse) },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("play_ayah_${verse.verse}")
-                                ) {
-                                    if (isThisBuffering) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.primary
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Text(
+                                            text = "${activeVerse.chapter}:${activeVerse.verse}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                         )
-                                    } else {
-                                        Icon(
-                                            imageVector = if (isThisPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                            contentDescription = if (isThisPlaying) {
-                                                "Pause Ayah ${verse.chapter}:${verse.verse}"
-                                            } else {
-                                                "Play Ayah ${verse.chapter}:${verse.verse} (${uiState.selectedReciter.language.displayName})"
+                                    }
+                                    if (content.verses.size > 1) {
+                                        IconButton(
+                                            onClick = {
+                                                selectedMushafAyah = (activeVerse.verse + 1).coerceAtMost(content.verses.size)
                                             },
-                                            tint = if (isCurrentTrack) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(22.dp)
+                                            enabled = activeVerse.verse < content.verses.size,
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                                contentDescription = "Select next Ayah",
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    if (isCurrentTrack) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.primary
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.GraphicEq,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = uiState.selectedReciter.language.badge,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { onTogglePlayAyah(activeVerse.verse) },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("play_ayah_${activeVerse.verse}")
+                                    ) {
+                                        if (isThisBuffering) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = if (isThisPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                                contentDescription = if (isThisPlaying) {
+                                                    "Pause Ayah ${activeVerse.chapter}:${activeVerse.verse}"
+                                                } else {
+                                                    "Play Ayah ${activeVerse.chapter}:${activeVerse.verse} (${uiState.selectedReciter.language.displayName})"
+                                                },
+                                                tint = if (isCurrentTrack) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { onToggleBookmark(activeVerse) },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("bookmark_ayah_${activeVerse.verse}")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                            contentDescription = if (isBookmarked) "Remove Ayah bookmark" else "Bookmark Ayah ${activeVerse.chapter}:${activeVerse.verse}",
+                                            tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onCopyVerse(activeVerse) },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("copy_ayah_${activeVerse.verse}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.ContentCopy,
+                                            contentDescription = "Copy Ayah ${activeVerse.chapter}:${activeVerse.verse}",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onShareVerse(activeVerse) },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("share_ayah_${activeVerse.verse}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Share,
+                                            contentDescription = "Share Ayah ${activeVerse.chapter}:${activeVerse.verse}",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
-                                IconButton(
-                                    onClick = { onToggleBookmark(verse) },
+                            }
+
+                            ContinuousMushafArabicText(
+                                verses = content.verses,
+                                highlightedAyah = activeVerse.verse,
+                                tajwidEnabled = uiState.tajwidEnabled,
+                                fontFamily = reading.arabicFontFamily,
+                                fontSize = reading.arabicFontSizeSp.sp,
+                                lineHeight = (reading.arabicFontSizeSp * 1.82f).sp,
+                                onSelectAyah = { ayahNum ->
+                                    selectedMushafAyah = ayahNum
+                                },
+                                onWordTap = onWordTap,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .walkthroughTarget("quran_verse_arabic_1")
+                                    .testTag("mushaf_continuous_text")
+                            )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Tap any Ayah ﴿١﴾ or word",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                val surahTafsirCached = uiState.cachedTafsirSurahNumbers.contains(activeVerse.chapter)
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
                                     modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("bookmark_ayah_${verse.verse}")
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onOpenTafsir(activeVerse) }
+                                        .walkthroughTarget("tafsir_ayah_1")
+                                        .testTag("tafsir_ayah_${activeVerse.verse}")
                                 ) {
-                                    Icon(
-                                        imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                                        contentDescription = if (isBookmarked) "Remove Ayah bookmark" else "Bookmark Ayah ${verse.chapter}:${verse.verse}",
-                                        tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onCopyVerse(verse) },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("copy_ayah_${verse.verse}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.ContentCopy,
-                                        contentDescription = "Copy Ayah ${verse.chapter}:${verse.verse}",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onShareVerse(verse) },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("share_ayah_${verse.verse}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Share,
-                                        contentDescription = "Share Ayah ${verse.chapter}:${verse.verse}",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                                            contentDescription = "Open Tafsir for Ayah ${activeVerse.chapter}:${activeVerse.verse}",
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (surahTafsirCached) {
+                                                "Tafsir (${activeVerse.chapter}:${activeVerse.verse}) · Offline"
+                                            } else {
+                                                "Tafsir (${activeVerse.chapter}:${activeVerse.verse}) · ${uiState.selectedTafsir.shortLabel}"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
                                 }
                             }
                         }
+                    }
+                }
+            } else {
+                items(content.verses, key = { it.verse }) { verse ->
+                    val isBookmarked = bookmarkedKeys.contains(verse.chapter to verse.verse)
+                    val isCurrentTrack = uiState.playingSurah == verse.chapter && uiState.playingAyah == verse.verse
+                    val isThisPlaying = isCurrentTrack && uiState.isPlayingAudio
+                    val isThisBuffering = isCurrentTrack && uiState.isBufferingAudio
 
-                        TappableTajwidArabicText(
-                            arabicText = verse.arabicText,
-                            tajwidEnabled = uiState.tajwidEnabled,
-                            fontFamily = reading.arabicFontFamily,
-                            fontSize = reading.arabicFontSizeSp.sp,
-                            lineHeight = (reading.arabicFontSizeSp * 1.68f).sp,
-                            onWordTap = { wordIdx, surfaceWord ->
-                                onWordTap(verse, wordIdx, surfaceWord)
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .let { base ->
-                                    if (verse.verse == 1) base.walkthroughTarget("quran_verse_arabic_1") else base
-                                }
-                        )
-
-                        if (!uiState.arabicOnlyMode) {
-                            Text(
-                                text = verse.englishText,
-                                fontFamily = reading.englishFontFamily,
-                                fontSize = reading.englishFontSizeSp.sp,
-                                lineHeight = (reading.englishFontSizeSp * 1.52f).sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                            verticalAlignment = Alignment.CenterVertically
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (isCurrentTrack) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLowest
+                        },
+                        border = BorderStroke(
+                            width = if (isCurrentTrack) 1.5.dp else 1.dp,
+                            color = if (isCurrentTrack) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                borderColor
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("ayah_card_${verse.verse}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            val surahTafsirCached = uiState.cachedTafsirSurahNumbers.contains(verse.chapter)
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onOpenTafsir(verse) }
-                                    .let { base ->
-                                        if (verse.verse == 1) base.walkthroughTarget("tafsir_ayah_1") else base
-                                    }
-                                    .testTag("tafsir_ayah_${verse.verse}")
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                                        contentDescription = "Open Tafsir for Ayah ${verse.chapter}:${verse.verse}",
-                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = if (surahTafsirCached) {
-                                            "Tafsir · Offline"
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Text(
+                                            text = "${verse.chapter}:${verse.verse}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    if (isCurrentTrack) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = MaterialTheme.colorScheme.primary
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.GraphicEq,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = uiState.selectedReciter.language.badge,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
+                                        onClick = { onTogglePlayAyah(verse.verse) },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("play_ayah_${verse.verse}")
+                                    ) {
+                                        if (isThisBuffering) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
                                         } else {
-                                            "Tafsir · ${uiState.selectedTafsir.shortLabel}"
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                            Icon(
+                                                imageVector = if (isThisPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                                contentDescription = if (isThisPlaying) {
+                                                    "Pause Ayah ${verse.chapter}:${verse.verse}"
+                                                } else {
+                                                    "Play Ayah ${verse.chapter}:${verse.verse} (${uiState.selectedReciter.language.displayName})"
+                                                },
+                                                tint = if (isCurrentTrack) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                    IconButton(
+                                        onClick = { onToggleBookmark(verse) },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("bookmark_ayah_${verse.verse}")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isBookmarked) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                            contentDescription = if (isBookmarked) "Remove Ayah bookmark" else "Bookmark Ayah ${verse.chapter}:${verse.verse}",
+                                            tint = if (isBookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onCopyVerse(verse) },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("copy_ayah_${verse.verse}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.ContentCopy,
+                                            contentDescription = "Copy Ayah ${verse.chapter}:${verse.verse}",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onShareVerse(verse) },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("share_ayah_${verse.verse}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Share,
+                                            contentDescription = "Share Ayah ${verse.chapter}:${verse.verse}",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            TappableTajwidArabicText(
+                                arabicText = verse.arabicText,
+                                tajwidEnabled = uiState.tajwidEnabled,
+                                fontFamily = reading.arabicFontFamily,
+                                fontSize = reading.arabicFontSizeSp.sp,
+                                lineHeight = (reading.arabicFontSizeSp * 1.68f).sp,
+                                onWordTap = { wordIdx, surfaceWord ->
+                                    onWordTap(verse, wordIdx, surfaceWord)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .let { base ->
+                                        if (verse.verse == 1) base.walkthroughTarget("quran_verse_arabic_1") else base
+                                    }
+                            )
+
+                            if (!uiState.arabicOnlyMode) {
+                                if (content.translation.isRtl) {
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                                        Text(
+                                            text = verse.englishText,
+                                            fontSize = (reading.englishFontSizeSp + 2f).sp,
+                                            lineHeight = ((reading.englishFontSizeSp + 2f) * 1.72f).sp,
+                                            textAlign = TextAlign.Start,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                } else {
+                                    Text(
+                                        text = verse.englishText,
+                                        fontFamily = reading.englishFontFamily,
+                                        fontSize = reading.englishFontSizeSp.sp,
+                                        lineHeight = (reading.englishFontSizeSp * 1.52f).sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.fillMaxWidth()
                                     )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val surahTafsirCached = uiState.cachedTafsirSurahNumbers.contains(verse.chapter)
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { onOpenTafsir(verse) }
+                                        .let { base ->
+                                            if (verse.verse == 1) base.walkthroughTarget("tafsir_ayah_1") else base
+                                        }
+                                        .testTag("tafsir_ayah_${verse.verse}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                                            contentDescription = "Open Tafsir for Ayah ${verse.chapter}:${verse.verse}",
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = if (surahTafsirCached) {
+                                                "Tafsir · Offline"
+                                            } else {
+                                                "Tafsir · ${uiState.selectedTafsir.shortLabel}"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1802,6 +2128,209 @@ private fun ReciterDropdownButton(
 }
 
 @Composable
+private fun RecitationLanguageDropdownButton(
+    selected: RecitationLanguage,
+    onSelect: (RecitationLanguage) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Box {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.primaryContainer,
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .clickable { expanded = true }
+                .testTag("quran_recitation_language_dropdown")
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Translate,
+                    contentDescription = "Select recitation audio language",
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "Audio · ${selected.displayName}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            RecitationLanguage.entries.forEach { lang ->
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = "${lang.badge} · ${lang.displayName}",
+                            fontWeight = if (lang == selected) FontWeight.Bold else FontWeight.Normal
+                        )
+                    },
+                    trailingIcon = if (lang == selected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Selected language",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(lang)
+                    },
+                    modifier = Modifier.testTag("recitation_lang_${lang.id}")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinuousMushafArabicText(
+    verses: List<QuranVerse>,
+    highlightedAyah: Int,
+    tajwidEnabled: Boolean,
+    fontFamily: FontFamily,
+    fontSize: TextUnit,
+    lineHeight: TextUnit,
+    onSelectAyah: (Int) -> Unit,
+    onWordTap: (QuranVerse, Int, String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = isSystemInDarkTheme()
+    val palette = remember(isDark) { TajwidPalette.forTheme(isDark) }
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val highlightBg = primaryColor.copy(alpha = 0.14f)
+
+    data class MushafVerseSpan(
+        val verse: QuranVerse,
+        val textRange: IntRange,
+        val totalRange: IntRange,
+        val words: List<QuranWordToken>
+    )
+
+    val built = remember(verses, highlightedAyah, tajwidEnabled, palette, primaryColor) {
+        val spans = ArrayList<MushafVerseSpan>(verses.size)
+        val annotated = buildAnnotatedString {
+            verses.forEachIndexed { index, verse ->
+                val textStart = length
+                val verseAnnotated = if (tajwidEnabled) {
+                    QuranTajwidEngine.buildTajwidAnnotatedString(verse.arabicText, palette)
+                } else {
+                    AnnotatedString(verse.arabicText)
+                }
+                append(verseAnnotated)
+                val textEnd = length
+
+                val marker = " \uFD3F${toArabicIndicDigits(verse.verse)}\uFD3E"
+                val markerStart = length
+                append(marker)
+                val markerEnd = length
+
+                if (index < verses.lastIndex) {
+                    append(" ")
+                }
+
+                if (verse.verse == highlightedAyah) {
+                    addStyle(
+                        SpanStyle(background = highlightBg),
+                        start = textStart,
+                        end = markerEnd
+                    )
+                }
+                addStyle(
+                    SpanStyle(color = primaryColor, fontWeight = FontWeight.SemiBold),
+                    start = markerStart,
+                    end = markerEnd
+                )
+
+                val tokens = QuranTajwidEngine.tokenizeArabicWords(verse.arabicText)
+                spans.add(
+                    MushafVerseSpan(
+                        verse = verse,
+                        textRange = textStart until textEnd,
+                        totalRange = textStart..markerEnd,
+                        words = tokens
+                    )
+                )
+            }
+        }
+        annotated to spans
+    }
+
+    val (annotated, verseSpans) = built
+    var layoutResult by remember(annotated) { mutableStateOf<TextLayoutResult?>(null) }
+
+    Text(
+        text = annotated,
+        fontFamily = fontFamily,
+        fontSize = fontSize,
+        lineHeight = lineHeight,
+        textAlign = TextAlign.Right,
+        style = LocalTextStyle.current.copy(textDirection = TextDirection.Rtl),
+        color = MaterialTheme.colorScheme.onSurface,
+        onTextLayout = { layoutResult = it },
+        modifier = modifier.pointerInput(annotated, verseSpans) {
+            detectTapGestures { offset ->
+                val layout = layoutResult ?: return@detectTapGestures
+                val charIdx = layout.getOffsetForPosition(offset)
+                val span = verseSpans.firstOrNull { charIdx in it.totalRange }
+                    ?: verseSpans.minByOrNull { s ->
+                        when {
+                            charIdx < s.totalRange.first -> s.totalRange.first - charIdx
+                            charIdx > s.totalRange.last -> charIdx - s.totalRange.last
+                            else -> 0
+                        }
+                    } ?: return@detectTapGestures
+
+                onSelectAyah(span.verse.verse)
+
+                // Open word analysis when tapping inside the Arabic words (tapping the ﴿١﴾ marker selects the Ayah cleanly)
+                if (charIdx in span.textRange) {
+                    val localIdx = charIdx - span.textRange.first
+                    val tappedWord = span.words.firstOrNull { localIdx in it.startOffset..it.endOffset }
+                        ?: span.words.minByOrNull { token ->
+                            when {
+                                localIdx < token.startOffset -> token.startOffset - localIdx
+                                localIdx > token.endOffset -> localIdx - token.endOffset
+                                else -> 0
+                            }
+                        }
+                    if (tappedWord != null) {
+                        onWordTap(span.verse, tappedWord.wordIndex, tappedWord.surfaceWord)
+                    }
+                }
+            }
+        }
+    )
+}
+
+private fun toArabicIndicDigits(number: Int): String {
+    val arabicDigits = charArrayOf('٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩')
+    return number.toString().map { ch ->
+        if (ch in '0'..'9') arabicDigits[ch - '0'] else ch
+    }.joinToString("")
+}
+
+@Composable
 private fun TranslationDropdownButton(
     selected: QuranTranslationOption,
     onSelect: (QuranTranslationOption) -> Unit
@@ -1824,28 +2353,37 @@ private fun TranslationDropdownButton(
             ) {
                 Icon(
                     imageVector = Icons.Filled.Translate,
-                    contentDescription = null,
+                    contentDescription = "Select Qur'an translation",
                     tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(16.dp)
                 )
                 Text(
                     text = selected.shortLabel,
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
 
         DropdownMenu(
             expanded = expanded,
-            onDismissRequest = { expanded = false }
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 400.dp)
         ) {
             QuranTranslationOption.entries.forEach { option ->
                 DropdownMenuItem(
                     text = {
                         Column {
                             Text(
-                                text = option.displayName,
+                                text = "${option.languageBadge} · ${option.displayName}",
                                 fontWeight = if (option == selected) FontWeight.Bold else FontWeight.Normal
                             )
                             Text(
@@ -1854,6 +2392,18 @@ private fun TranslationDropdownButton(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                    },
+                    trailingIcon = if (option == selected) {
+                        {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Selected translation",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    } else {
+                        null
                     },
                     onClick = {
                         expanded = false

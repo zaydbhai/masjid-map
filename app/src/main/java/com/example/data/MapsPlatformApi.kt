@@ -206,6 +206,18 @@ object NetworkClients {
         MoshiConverterFactory.create(moshi)
     }
 
+    private fun addDefaultUserAgent(chain: okhttp3.Interceptor.Chain): okhttp3.Response {
+        val original = chain.request()
+        val req = if (original.header("User-Agent").isNullOrBlank()) {
+            original.newBuilder()
+                .header("User-Agent", NominatimApi.USER_AGENT)
+                .build()
+        } else {
+            original
+        }
+        return chain.proceed(req)
+    }
+
     val okHttpClient: OkHttpClient by lazy {
         val logging = HttpLoggingInterceptor().apply {
             level = HttpLoggingInterceptor.Level.BASIC
@@ -213,25 +225,38 @@ object NetworkClients {
         OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
             .readTimeout(22, TimeUnit.SECONDS)
-            .addInterceptor { chain ->
-                val original = chain.request()
-                val req = if (original.header("User-Agent").isNullOrBlank()) {
-                    original.newBuilder()
-                        .header("User-Agent", NominatimApi.USER_AGENT)
-                        .build()
-                } else {
-                    original
-                }
-                chain.proceed(req)
-            }
+            .retryOnConnectionFailure(true)
+            .addInterceptor(::addDefaultUserAgent)
             .addInterceptor(logging)
+            .build()
+    }
+
+    /** Short timeouts for Overpass mirrors so a throttled mirror fails fast when raced. */
+    val overpassOkHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(5, TimeUnit.SECONDS)
+            .readTimeout(9, TimeUnit.SECONDS)
+            .writeTimeout(8, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(false)
+            .addInterceptor(::addDefaultUserAgent)
+            .build()
+    }
+
+    /** Long timeouts and clean streaming without verbose logging for large offline downloads & audio. */
+    val downloadOkHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .writeTimeout(30, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .addInterceptor(::addDefaultUserAgent)
             .build()
     }
 
     private fun createOverpassApi(baseUrl: String): OverpassApi =
         Retrofit.Builder()
             .baseUrl(baseUrl)
-            .client(okHttpClient)
+            .client(overpassOkHttpClient)
             .addConverterFactory(moshiConverterFactory)
             .build()
             .create(OverpassApi::class.java)

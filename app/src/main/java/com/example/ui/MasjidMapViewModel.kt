@@ -55,6 +55,7 @@ import com.example.domain.WidgetQuickTile
 import com.example.domain.WidgetThemePreset
 import com.example.domain.WidgetTileShape
 import com.example.notifications.PrayerAlarmScheduler
+import com.example.offline.OfflineDownloadController
 import com.example.widget.PrayerTimesWidget
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -216,8 +217,12 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
     private var onboardingInitializedFromPrefs = false
     private var guidedNavJob: Job? = null
     private var reverseGeocodeJob: Job? = null
-    private var offlineBatchJob: Job? = null
     private var offlineStatsJob: Job? = null
+
+    private val offlineDownloadController = OfflineDownloadController.getInstance(appContext)
+    private var pendingBatchStepSyncCallback: (() -> Unit)? = null
+    private var lastObservedStatsTick: Int = -1
+    private var lastObservedCompletionTick: Int = -1
 
     private val _uiState = MutableStateFlow(
         MasjidMapUiState(
@@ -238,6 +243,35 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             networkMonitor.isOnline.collect { online ->
                 _uiState.update { it.copy(isOnline = online) }
+            }
+        }
+
+        viewModelScope.launch {
+            offlineDownloadController.state.collect { batch ->
+                val hasNewCompletion = batch.completionTick > lastObservedCompletionTick
+                if (hasNewCompletion) {
+                    lastObservedCompletionTick = batch.completionTick
+                }
+                _uiState.update {
+                    it.copy(
+                        isDownloadingOfflineBatch = batch.isDownloading,
+                        offlineBatchProgressFraction = batch.progressFraction,
+                        offlineBatchProgressText = batch.progressText,
+                        errorMessage = if (hasNewCompletion && !batch.completionMessage.isNullOrBlank()) {
+                            batch.completionMessage
+                        } else {
+                            it.errorMessage
+                        }
+                    )
+                }
+                if (batch.statsRefreshTick > lastObservedStatsTick) {
+                    lastObservedStatsTick = batch.statsRefreshTick
+                    refreshOfflineStats()
+                    pendingBatchStepSyncCallback?.invoke()
+                    if (!batch.isDownloading) {
+                        pendingBatchStepSyncCallback = null
+                    }
+                }
             }
         }
 
@@ -659,10 +693,19 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
                 method = current.calculationMethod,
                 madhab = current.asrMadhab
             )
+            val maxStaleRadius = current.searchRadiusKm * 1000.0 * 1.5
             val recalculatedExisting = if (current.masjids.isNotEmpty()) {
                 repository.recalculateDistances(current.masjids, loc)
+                    .filter { PrayerTimeCalculator.distanceMeters(loc, it.location) <= maxStaleRadius }
             } else {
-                current.masjids
+                emptyList()
+            }.ifEmpty {
+                repository.loadOfflineMasjidsNow(
+                    center = loc,
+                    referenceForDistance = loc,
+                    method = current.calculationMethod,
+                    madhab = current.asrMadhab
+                )
             }
             val offlineMetrics = repository.loadOfflineRoadMetricsNow(
                 origin = loc,
@@ -684,6 +727,9 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
                     homePrayerSchedule = homeSchedule,
                     homeLocationLabel = immediateLabel,
                     masjids = recalculatedExisting,
+                    selectedMasjid = it.selectedMasjid?.let { sel ->
+                        recalculatedExisting.firstOrNull { m -> m.id == sel.id }
+                    } ?: recalculatedExisting.firstOrNull(),
                     roadMetricsByMasjidId = offlineMetrics,
                     recenterTick = it.recenterTick + 1
                 )
@@ -1569,14 +1615,8 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun cancelOfflineBatchDownload() {
-        offlineBatchJob?.cancel()
-        offlineBatchJob = null
-        _uiState.update {
-            it.copy(
-                isDownloadingOfflineBatch = false,
-                offlineBatchProgressText = null
-            )
-        }
+        pendingBatchStepSyncCallback = null
+        offlineDownloadController.cancelDownload()
         refreshOfflineStats()
     }
 
@@ -1584,180 +1624,21 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
         selection: OfflineDownloadSelection,
         onStepSynced: () -> Unit = {}
     ) {
-        if (!_uiState.value.isOnline) {
-            _uiState.update {
-                it.copy(errorMessage = "Connect to the internet to download offline packs.")
-            }
-            return
-        }
-        if (_uiState.value.isDownloadingOfflineBatch) return
-
-        offlineBatchJob?.cancel()
-        offlineBatchJob = viewModelScope.launch {
-            val status = _uiState.value.offlineLibraryStatus
-            val selectedTafsirs = QuranTafsirOption.entries.filter {
-                selection.selectedTafsirIds.contains(it.id) && !status.isTafsirComplete(it)
-            }
-            val selectedReciters = QuranReciterOption.entries.filter {
-                selection.selectedReciterIds.contains(it.id) && !status.isReciterComplete(it)
-            }
-            val needMap = selection.includeAreaMap && !status.areaSaved
-            val pendingQuranEditions = if (selection.includeQuranText) {
-                QuranTranslationOption.entries.filter {
-                    quranRepository.getCachedSurahNumbers(it.editionId).size < 114
-                }
-            } else {
-                emptyList()
-            }
-            val needHadith = selection.includeHadithBooks && !status.isAllHadithComplete
-            val needAdhan = selection.includeAdhanAlerts && !status.isAllAdhanComplete
-
-            val totalSteps = (if (needMap) 1 else 0) +
-                pendingQuranEditions.size +
-                selectedTafsirs.size +
-                (if (needHadith) 1 else 0) +
-                (if (needAdhan) 1 else 0) +
-                selectedReciters.size
-
-            if (totalSteps == 0) {
-                _uiState.update {
-                    it.copy(errorMessage = "Everything selected is already downloaded offline.")
-                }
-                return@launch
-            }
-
-            var completedSteps = 0
-            fun updateBatchProgress(label: String, subFraction: Float = 0f) {
-                val frac = ((completedSteps + subFraction.coerceIn(0f, 1f)) / totalSteps.toFloat())
-                    .coerceIn(0f, 1f)
-                _uiState.update {
-                    it.copy(
-                        isDownloadingOfflineBatch = true,
-                        offlineBatchProgressFraction = frac,
-                        offlineBatchProgressText = label
-                    )
-                }
-            }
-
-            var missingLocationForMap = false
-            try {
-                updateBatchProgress("Preparing offline download…", 0f)
-
-                if (needMap) {
-                    val state = _uiState.value
-                    val mapPoint = state.userLocation
-                        ?: state.mapCenter
-                        ?: locationProvider.getCurrentOrLastLocation()
-                    if (mapPoint != null) {
-                        updateBatchProgress("Saving nearby masjids & routes…", 0.1f)
-                        repository.cacheNearbyMasjidsAndRoutesOffline(
-                            center = mapPoint,
-                            method = state.calculationMethod,
-                            madhab = state.asrMadhab,
-                            radiusMeters = state.searchRadiusKm * 1000.0
-                        )
-                        val tilesResult = OfflineMapTileCache.downloadAreaTiles(
-                            context = appContext,
-                            center = mapPoint,
-                            radiusKm = 4.0
-                        ) { done, total ->
-                            val sub = if (total > 0) done.toFloat() / total.toFloat() else 0f
-                            updateBatchProgress("Map tiles ($done / $total)…", 0.2f + 0.8f * sub)
-                        }
-                        if (tilesResult.downloadedTiles > 0) {
-                            OfflineMapTileCache.markAreaOfflineSaved(appContext)
-                        }
-                    } else {
-                        missingLocationForMap = true
-                    }
-                    completedSteps++
-                    refreshOfflineStats()
-                    onStepSynced()
-                }
-
-                for (edition in pendingQuranEditions) {
-                    updateBatchProgress("Qur'an (${edition.shortLabel})…", 0f)
-                    quranRepository.downloadCompleteEditionOffline(edition) { done, _ ->
-                        updateBatchProgress("Qur'an ${edition.shortLabel} ($done / 114)…", done / 114f)
-                    }
-                    completedSteps++
-                    refreshOfflineStats()
-                    onStepSynced()
-                }
-
-                for (tafsir in selectedTafsirs) {
-                    updateBatchProgress("Tafsir ${tafsir.shortLabel}…", 0f)
-                    quranRepository.downloadCompleteTafsirOffline(tafsir) { done, _ ->
-                        updateBatchProgress("Tafsir ${tafsir.shortLabel} ($done / 114 Surahs)…", done / 114f)
-                    }
-                    completedSteps++
-                    refreshOfflineStats()
-                    onStepSynced()
-                }
-
-                if (needHadith) {
-                    updateBatchProgress("Hadith Library (21 books)…", 0f)
-                    hadithRepository.downloadAllBooksOffline { done, total, bookTitle ->
-                        val sub = if (total > 0) done.toFloat() / total.toFloat() else 0f
-                        updateBatchProgress("Hadith: $bookTitle ($done / $total)…", sub)
-                    }
-                    completedSteps++
-                    refreshOfflineStats()
-                    onStepSynced()
-                }
-
-                if (needAdhan) {
-                    val adhanSounds = PrayerAlertSound.entries.filter { it.isAdhanAudio }
-                    adhanSounds.forEachIndexed { idx, sound ->
-                        updateBatchProgress("Adhan alert: ${sound.displayName}…", idx.toFloat() / adhanSounds.size.toFloat())
-                        AdhanAudioPlayer.downloadAndCache(appContext, sound)
-                    }
-                    completedSteps++
-                    refreshOfflineStats()
-                    onStepSynced()
-                }
-
-                for (reciter in selectedReciters) {
-                    updateBatchProgress("Recitation: ${reciter.shortLabel}…", 0f)
-                    audioPlayer.downloadFullReciterAudioOffline(reciter) { done, total, surahName ->
-                        val sub = if (total > 0) done.toFloat() / total.toFloat() else 0f
-                        updateBatchProgress("${reciter.shortLabel} · $surahName ($done / $total)…", sub)
-                    }
-                    completedSteps++
-                    refreshOfflineStats()
-                    onStepSynced()
-                }
-
-                refreshOfflineStats()
-                onStepSynced()
-                _uiState.update {
-                    it.copy(
-                        isDownloadingOfflineBatch = false,
-                        offlineBatchProgressFraction = 1f,
-                        offlineBatchProgressText = null,
-                        errorMessage = if (missingLocationForMap) {
-                            "Offline packs downloaded. Enable GPS or search a city to cache local map tiles."
-                        } else {
-                            "Offline download complete!"
-                        }
-                    )
-                }
-            } catch (t: Throwable) {
-                refreshOfflineStats()
-                onStepSynced()
-                _uiState.update {
-                    it.copy(
-                        isDownloadingOfflineBatch = false,
-                        offlineBatchProgressText = null,
-                        errorMessage = t.message ?: "Offline download paused. Connect to the internet and resume anytime."
-                    )
-                }
-            }
-        }
+        val state = _uiState.value
+        pendingBatchStepSyncCallback = onStepSynced
+        offlineDownloadController.startDownload(
+            selection = selection,
+            status = state.offlineLibraryStatus,
+            mapPointHint = state.userLocation ?: state.mapCenter,
+            searchRadiusKm = state.searchRadiusKm,
+            calculationMethod = state.calculationMethod,
+            asrMadhab = state.asrMadhab
+        )
     }
 
     fun clearAllOfflineCaches() {
-        offlineBatchJob?.cancel()
+        pendingBatchStepSyncCallback = null
+        offlineDownloadController.cancelDownload()
         QuranPlaybackController.getInstance(appContext).stopAudio()
         OfflineMapTileCache.clearTileCache(appContext)
         repository.clearOfflineMasjidCache()

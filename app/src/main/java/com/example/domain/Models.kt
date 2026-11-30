@@ -308,43 +308,89 @@ enum class QuranTranslationOption(
     val editionId: String,
     val displayName: String,
     val shortLabel: String,
-    val translatorNote: String
+    val translatorNote: String,
+    val languageBadge: String = "EN",
+    val isRtl: Boolean = false,
+    val alQuranCloudEdition: String? = null
 ) {
     SAHIH_INTERNATIONAL(
         editionId = "eng-ummmuhammad",
         displayName = "Sahih International",
         shortLabel = "Sahih Int'l",
-        translatorNote = "Default · Clear, faithful modern English"
+        translatorNote = "English · Clear, faithful modern translation",
+        languageBadge = "EN",
+        isRtl = false,
+        alQuranCloudEdition = "en.sahih"
     ),
     ABDEL_HALEEM(
         editionId = "eng-abdelhaleem",
         displayName = "M.A.S. Abdel Haleem",
         shortLabel = "Abdel Haleem",
-        translatorNote = "Oxford World's Classics translation"
+        translatorNote = "English · Oxford World's Classics translation",
+        languageBadge = "EN",
+        isRtl = false
     ),
     CLEAR_QURAN(
         editionId = "eng-mustafakhattaba",
         displayName = "The Clear Quran (Mustafa Khattab)",
         shortLabel = "Clear Quran",
-        translatorNote = "Contemporary fluent English"
+        translatorNote = "English · Contemporary fluent translation",
+        languageBadge = "EN",
+        isRtl = false
     ),
     YUSUF_ALI(
         editionId = "eng-abdullahyusufal",
         displayName = "Abdullah Yusuf Ali",
         shortLabel = "Yusuf Ali",
-        translatorNote = "Classic literary translation"
+        translatorNote = "English · Classic literary translation",
+        languageBadge = "EN",
+        isRtl = false,
+        alQuranCloudEdition = "en.yusufali"
     ),
     PICKTHALL(
         editionId = "eng-mohammedmarmadu",
         displayName = "Marmaduke Pickthall",
         shortLabel = "Pickthall",
-        translatorNote = "Classic literal English"
+        translatorNote = "English · Classic literal translation",
+        languageBadge = "EN",
+        isRtl = false,
+        alQuranCloudEdition = "en.pickthall"
     ),
     HILALI_KHAN(
         editionId = "eng-muhammadtaqiudd",
         displayName = "Al-Hilali & Muhsin Khan",
         shortLabel = "Hilali & Khan",
-        translatorNote = "Includes explanatory notes"
+        translatorNote = "English · Includes explanatory notes",
+        languageBadge = "EN",
+        isRtl = false,
+        alQuranCloudEdition = "en.hilali"
+    ),
+    URDU_JALANDHRY(
+        editionId = "urd-fatehmuhammadja",
+        displayName = "فتح محمد جالندھری (Jalandhry)",
+        shortLabel = "اردو · جالندھری",
+        translatorNote = "Urdu · Classic idiomatic Urdu translation",
+        languageBadge = "UR",
+        isRtl = true,
+        alQuranCloudEdition = "ur.jalandhry"
+    ),
+    URDU_MAUDUDI(
+        editionId = "urd-abulaalamaududi",
+        displayName = "ابو الاعلیٰ مودودی (Maududi)",
+        shortLabel = "اردو · مودودی",
+        translatorNote = "Urdu · Tafhim-ul-Qur'an translation",
+        languageBadge = "UR",
+        isRtl = true,
+        alQuranCloudEdition = "ur.maududi"
+    ),
+    URDU_JUNAGARHI(
+        editionId = "urd-muhammadjunagarh",
+        displayName = "مولانا محمد جوناگڑھی (Junagarhi)",
+        shortLabel = "اردو · جوناگڑھی",
+        translatorNote = "Urdu · Clear literal Urdu translation",
+        languageBadge = "UR",
+        isRtl = true,
+        alQuranCloudEdition = "ur.junagarhi"
     );
 
     companion object {

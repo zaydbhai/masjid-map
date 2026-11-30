@@ -66,7 +66,8 @@ class QuranRepository(private val context: Context) {
                 edition = arabicEdition,
                 chapter = surah.number,
                 expectedAyahCount = surah.ayahCount,
-                requireArabicScript = true
+                requireArabicScript = true,
+                alQuranCloudEdition = "quran-uthmani"
             )
         } catch (t: Throwable) {
             if (surah.number == 1) {
@@ -82,7 +83,8 @@ class QuranRepository(private val context: Context) {
                 edition = translation.editionId,
                 chapter = surah.number,
                 expectedAyahCount = surah.ayahCount,
-                requireArabicScript = false
+                requireArabicScript = false,
+                alQuranCloudEdition = translation.alQuranCloudEdition
             )
         } catch (t: Throwable) {
             if (surah.number == 1) {
@@ -119,20 +121,20 @@ class QuranRepository(private val context: Context) {
     }
 
     /**
-     * Downloads and verifies all 114 Surahs (6,236 ayahs) for Arabic Uthmani + chosen English
-     * translation in a single batch HTTP request per edition, saving per-Surah files locally.
+     * Downloads and verifies all 114 Surahs (6,236 ayahs) for Arabic Uthmani + chosen translation
+     * in a single batch HTTP request per edition, saving per-Surah files locally.
      */
     suspend fun downloadCompleteEditionOffline(
         translation: QuranTranslationOption,
         onProgress: (completedSurahs: Int, totalSurahs: Int) -> Unit = { _, _ -> }
     ): Int = withContext(Dispatchers.IO) {
         var step = 0
-        val totalSteps = 228 // 114 Arabic + 114 English
 
         if (getCachedSurahNumbers(arabicEdition).size < 114) {
             downloadAndSplitEdition(
                 edition = arabicEdition,
-                requireArabicScript = true
+                requireArabicScript = true,
+                alQuranCloudEdition = "quran-uthmani"
             ) { ch ->
                 step = ch
                 onProgress((step / 2).coerceIn(0, 114), 114)
@@ -142,7 +144,8 @@ class QuranRepository(private val context: Context) {
         if (getCachedSurahNumbers(translation.editionId).size < 114) {
             downloadAndSplitEdition(
                 edition = translation.editionId,
-                requireArabicScript = false
+                requireArabicScript = false,
+                alQuranCloudEdition = translation.alQuranCloudEdition
             ) { ch ->
                 step = 114 + ch
                 onProgress((step / 2).coerceIn(0, 114), 114)
@@ -188,19 +191,16 @@ class QuranRepository(private val context: Context) {
         runCatching { audioCacheDir.deleteRecursively() }
     }
 
-    private fun downloadAndSplitEdition(
+    private suspend fun downloadAndSplitEdition(
         edition: String,
         requireArabicScript: Boolean,
+        alQuranCloudEdition: String? = null,
         onChapterProgress: (Int) -> Unit
     ) {
         if (!networkMonitor.isCurrentlyOnline()) {
             throw IllegalStateException("Offline: Connect to the internet to download Qur'an text.")
         }
-        val candidateEditions = if (edition == arabicEdition) {
-            listOf(arabicEdition, "ara-quranuthmanienc", "ara-quranacademy")
-        } else {
-            listOf(edition)
-        }
+        val candidateEditions = candidateEditionsFor(edition)
         val fullUrls = candidateEditions.flatMap { ed ->
             listOf(
                 "https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/$ed.min.json",
@@ -214,7 +214,7 @@ class QuranRepository(private val context: Context) {
         for (url in fullUrls) {
             try {
                 val request = Request.Builder().url(url).build()
-                NetworkClients.okHttpClient.newCall(request).execute().use { resp ->
+                NetworkClients.downloadOkHttpClient.newCall(request).execute().use { resp ->
                     if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                     val body = resp.body?.string() ?: throw IllegalStateException("Empty body")
                     val root = JSONObject(body)
@@ -241,28 +241,96 @@ class QuranRepository(private val context: Context) {
                 }
                 if (splitSuccess) break
             } catch (_: Throwable) {
-                // Try next mirror or per-chapter fallback
+                // Try next mirror or AlQuran Cloud fallback
+            }
+        }
+
+        if (!splitSuccess && !alQuranCloudEdition.isNullOrBlank()) {
+            try {
+                val url = "https://api.alquran.cloud/v1/quran/$alQuranCloudEdition"
+                val request = Request.Builder().url(url).build()
+                NetworkClients.downloadOkHttpClient.newCall(request).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                    val body = resp.body?.string() ?: throw IllegalStateException("Empty body")
+                    val data = JSONObject(body).optJSONObject("data")
+                        ?: throw IllegalStateException("Missing data object")
+                    val surahsArr = data.optJSONArray("surahs")
+                        ?: throw IllegalStateException("Missing surahs array")
+                    val byNumber = HashMap<Int, JSONArray>(114)
+                    for (i in 0 until surahsArr.length()) {
+                        val sObj = surahsArr.getJSONObject(i)
+                        val num = sObj.optInt("number", 0)
+                        val ayahs = sObj.optJSONArray("ayahs")
+                        if (num in 1..114 && ayahs != null) {
+                            byNumber[num] = ayahs
+                        }
+                    }
+                    for (surah in SurahCatalog.surahs) {
+                        val ayahs = byNumber[surah.number]
+                            ?: throw IllegalStateException("Missing surah ${surah.number}")
+                        val chJson = convertAlQuranCloudAyahsToChapterJson(ayahs)
+                        parseAndVerifyChapterJson(chJson, surah.ayahCount, requireArabicScript)
+                        File(cacheDir, "${edition}_${surah.number}.json").writeText(chJson)
+                        if (surah.number % 6 == 0 || surah.number == 114) {
+                            onChapterProgress(surah.number)
+                        }
+                    }
+                    splitSuccess = true
+                }
+            } catch (_: Throwable) {
+                // Fall through to parallel per-Surah downloads
             }
         }
 
         if (!splitSuccess) {
-            for (surah in SurahCatalog.surahs) {
-                fetchEditionChapter(
-                    edition = edition,
-                    chapter = surah.number,
-                    expectedAyahCount = surah.ayahCount,
-                    requireArabicScript = requireArabicScript
-                )
-                onChapterProgress(surah.number)
+            val doneCounter = AtomicInteger(0)
+            val semaphore = Semaphore(4)
+            coroutineScope {
+                SurahCatalog.surahs.map { surah ->
+                    async {
+                        semaphore.withPermit {
+                            fetchEditionChapter(
+                                edition = edition,
+                                chapter = surah.number,
+                                expectedAyahCount = surah.ayahCount,
+                                requireArabicScript = requireArabicScript,
+                                alQuranCloudEdition = alQuranCloudEdition
+                            )
+                            onChapterProgress(doneCounter.incrementAndGet())
+                        }
+                    }
+                }.awaitAll()
             }
         }
+    }
+
+    private fun candidateEditionsFor(edition: String): List<String> = when (edition) {
+        arabicEdition -> listOf(arabicEdition, "ara-quranuthmanienc", "ara-quranacademy")
+        "urd-muhammadjunagarh" -> listOf("urd-muhammadjunagarh", "urd-muhammadjunagar")
+        else -> listOf(edition)
+    }
+
+    private fun convertAlQuranCloudAyahsToChapterJson(ayahs: JSONArray): String {
+        val outArr = JSONArray()
+        for (i in 0 until ayahs.length()) {
+            val item = ayahs.getJSONObject(i)
+            val verseNum = item.optInt("numberInSurah", i + 1)
+            val text = item.optString("text", "").trim()
+            outArr.put(
+                JSONObject()
+                    .put("verse", verseNum)
+                    .put("text", text)
+            )
+        }
+        return JSONObject().put("chapter", outArr).toString()
     }
 
     private fun fetchEditionChapter(
         edition: String,
         chapter: Int,
         expectedAyahCount: Int,
-        requireArabicScript: Boolean
+        requireArabicScript: Boolean,
+        alQuranCloudEdition: String? = null
     ): Map<Int, String> {
         val cacheFile = File(cacheDir, "${edition}_${chapter}.json")
         if (cacheFile.exists()) {
@@ -276,11 +344,7 @@ class QuranRepository(private val context: Context) {
             throw IllegalStateException("Offline: Surah $chapter is not downloaded yet.")
         }
 
-        val candidateEditions = if (edition == arabicEdition) {
-            listOf(arabicEdition, "ara-quranuthmanienc", "ara-quranacademy")
-        } else {
-            listOf(edition)
-        }
+        val candidateEditions = candidateEditionsFor(edition)
         val urls = candidateEditions.flatMap { ed ->
             listOf(
                 "https://cdn.jsdelivr.net/gh/fawazahmed0/quran-api@1/editions/$ed/$chapter.min.json",
@@ -294,7 +358,7 @@ class QuranRepository(private val context: Context) {
         for (url in urls) {
             try {
                 val request = Request.Builder().url(url).build()
-                NetworkClients.okHttpClient.newCall(request).execute().use { resp ->
+                NetworkClients.downloadOkHttpClient.newCall(request).execute().use { resp ->
                     if (!resp.isSuccessful) {
                         throw IllegalStateException("HTTP ${resp.code} fetching $edition chapter $chapter")
                     }
@@ -307,6 +371,30 @@ class QuranRepository(private val context: Context) {
                 lastError = t
             }
         }
+
+        if (!alQuranCloudEdition.isNullOrBlank()) {
+            try {
+                val url = "https://api.alquran.cloud/v1/surah/$chapter/$alQuranCloudEdition"
+                val request = Request.Builder().url(url).build()
+                NetworkClients.downloadOkHttpClient.newCall(request).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("HTTP ${resp.code} fetching $alQuranCloudEdition chapter $chapter")
+                    }
+                    val body = resp.body?.string() ?: throw IllegalStateException("Empty body")
+                    val data = JSONObject(body).optJSONObject("data")
+                        ?: throw IllegalStateException("Missing data object")
+                    val ayahs = data.optJSONArray("ayahs")
+                        ?: throw IllegalStateException("Missing ayahs array")
+                    val normalizedJson = convertAlQuranCloudAyahsToChapterJson(ayahs)
+                    val parsed = parseAndVerifyChapterJson(normalizedJson, expectedAyahCount, requireArabicScript)
+                    cacheFile.writeText(normalizedJson)
+                    return parsed
+                }
+            } catch (t: Throwable) {
+                lastError = t
+            }
+        }
+
         throw lastError ?: IllegalStateException("Offline: Surah $chapter is not downloaded yet.")
     }
 
@@ -534,7 +622,7 @@ class QuranRepository(private val context: Context) {
         for (url in cdnUrls) {
             try {
                 val req = Request.Builder().url(url).build()
-                NetworkClients.okHttpClient.newCall(req).execute().use { resp ->
+                NetworkClients.downloadOkHttpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                     val body = resp.body?.string() ?: throw IllegalStateException("Empty body")
                     val parsed = QuranTafsirFormatter.parseTafsirChapterJson(body)
@@ -557,7 +645,7 @@ class QuranRepository(private val context: Context) {
                     "https://api.quran.com/api/v4/quran/tafsirs/${edition.quranComResourceId}?chapter_number=$safeSurah&per_page=300&page=$page"
                 val req = Request.Builder().url(url).build()
                 var nextPage: Int? = null
-                NetworkClients.okHttpClient.newCall(req).execute().use { resp ->
+                NetworkClients.downloadOkHttpClient.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
                     val body = resp.body?.string() ?: throw IllegalStateException("Empty body")
                     val parsed = QuranTafsirFormatter.parseTafsirChapterJson(body)
@@ -593,7 +681,7 @@ class QuranRepository(private val context: Context) {
             throw IllegalStateException("Offline: Connect to the internet to download ${edition.shortLabel} Tafsir.")
         }
         val completed = AtomicInteger(0)
-        val semaphore = Semaphore(6)
+        val semaphore = Semaphore(4)
         coroutineScope {
             SurahCatalog.surahs.map { surah ->
                 async {
@@ -603,9 +691,7 @@ class QuranRepository(private val context: Context) {
                             loadTafsirSurah(surah.number, edition)
                         }
                         val done = completed.incrementAndGet()
-                        if (done % 2 == 0 || done == 114) {
-                            onProgress(done, 114)
-                        }
+                        onProgress(done, 114)
                     }
                 }
             }.awaitAll()

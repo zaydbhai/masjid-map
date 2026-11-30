@@ -72,7 +72,7 @@ object WalkthroughCatalog {
             kicker = "READ, LISTEN & REFLECT",
             title = "Qur'an, Tafsirs & 21 Hadith Books",
             description = "Read Uthmani script with optional Tajwid highlights, tap any Arabic word for its root, explore 4 offline Tafsirs, and listen hands-free.",
-            highlights = listOf("6 Translations", "4 Offline Tafsirs", "Full Recitations")
+            highlights = listOf("9 Translations (EN & UR)", "4 Offline Tafsirs", "Full Recitations")
         ),
         OnboardingSlideData(
             kicker = "BUILT FOR ANYWHERE",
@@ -106,9 +106,9 @@ object WalkthroughCatalog {
     val quranSlides: List<OnboardingSlideData> = listOf(
         OnboardingSlideData(
             kicker = "READ & NAVIGATE",
-            title = "Uthmani Script & 6 Translations",
-            description = "Browse all 114 Surahs or 30 Juz, search offline verses instantly, toggle Arabic-only Mushaf view, and switch among 6 classic English translations.",
-            highlights = listOf("114 Surahs & 30 Juz", "6 Translations", "Mushaf Mode")
+            title = "Uthmani Script & 9 Translations",
+            description = "Browse all 114 Surahs or 30 Juz, search offline verses, switch to a continuous Arabic-only Mushaf card, and read in English or Urdu.",
+            highlights = listOf("114 Surahs & 30 Juz", "EN & Urdu Text", "Continuous Mushaf")
         ),
         OnboardingSlideData(
             kicker = "DEEP QUR'ANIC STUDY",
@@ -157,7 +157,7 @@ object WalkthroughCatalog {
             id = "download_all",
             badge = "Offline Ready",
             title = "Download Everything for Offline Use",
-            description = "Tap this icon to save street maps, all 6 Qur'an translations, all 4 Tafsirs, full recitations, 21 Hadith books, and Adhan alerts—or pick just what you want. It hides once everything is downloaded.",
+            description = "Tap this icon to save street maps, all 9 English & Urdu Qur'an translations, all 4 Tafsirs, full recitations, 21 Hadith books, and Adhan alerts—or pick just what you want. It hides once everything is downloaded.",
             scrollKey = "top"
         ),
         WalkthroughStep(
@@ -289,15 +289,15 @@ object WalkthroughCatalog {
         WalkthroughStep(
             id = "quran_reader_top_actions",
             badge = "Translations & Mushaf",
-            title = "6 Translations & Arabic-Only Mushaf",
-            description = "Tap the book icon for distraction-free Arabic-only Mushaf reading, or tap the translation button to switch among Sahih International, Pickthall, Yusuf Ali, Clear Qur'an & more.",
+            title = "English & Urdu Translations + Mushaf",
+            description = "Tap the book icon for continuous Arabic-only Mushaf reading, or tap the translation dropdown to choose from 6 English and 3 Urdu translations.",
             scrollKey = "quran_reader"
         ),
         WalkthroughStep(
             id = "quran_reader_audio_bar",
             badge = "Recitation & Player",
             title = "3-Language Recitations & Listening Page",
-            description = "Pick Arabic, Urdu, or English audio and choose your Qari. Tap Listen (or any verse's play icon) to open the full-screen Listening Page with speed control & sleep timer, or tap Save Audio.",
+            description = "Choose Arabic, Urdu, or English audio and your Qari from the compact dropdowns. Tap Listen (or any verse's play icon) for the dedicated Listening Page.",
             scrollKey = "quran_reader"
         ),
         WalkthroughStep(

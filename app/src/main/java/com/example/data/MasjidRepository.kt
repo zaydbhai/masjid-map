@@ -14,6 +14,10 @@ import com.example.domain.RouteSource
 import com.example.domain.RouteStep
 import com.example.domain.TravelMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -113,10 +117,15 @@ class MasjidRepository(
                 )
             }.getOrElse { emptyList() }
 
-            val combined = if (overPassMasjids.size >= 3) {
+            val needsLocalSupplement = overPassMasjids.size < 6 ||
+                (radiusMeters >= 5_000.0 && overPassMasjids.none {
+                    PrayerTimeCalculator.distanceMeters(center, it.location) <= 2_500.0
+                })
+
+            val combined = if (!needsLocalSupplement) {
                 overPassMasjids
             } else {
-                // Supplement or replace when Overpass fails/throttles/has sparse tagging via Nominatim + Photon
+                // Supplement when Overpass misses local mosques (sparse OSM tagging/throttling) via Nominatim + Photon
                 val poiFallback = fetchFromNominatimAndPhotonFallback(
                     center = center,
                     referenceForDistance = referenceForDistance,
@@ -512,42 +521,67 @@ class MasjidRepository(
         method: CalculationMethod,
         madhab: AsrMadhab,
         radiusMeters: Int
-    ): List<Masjid> {
-        val mainQuery = buildOverpassQuery(center, radiusMeters, limit = 400)
-        val mainResponse = queryOverpassWithFallback(mainQuery)
+    ): List<Masjid> = coroutineScope {
+        val outerDeferred = async {
+            queryOverpassWithFallback(buildOverpassQuery(center, radiusMeters, limit = 300)).elements
+        }
+        val innerDeferred = if (radiusMeters > 3_000) {
+            async {
+                val innerRadius = minOf(radiusMeters, 3_000)
+                runCatching {
+                    queryOverpassWithFallback(buildOverpassQuery(center, innerRadius, limit = 150)).elements
+                }.getOrDefault(emptyList())
+            }
+        } else {
+            null
+        }
 
-        // In dense cities (e.g., 400+ masjids in 10 km), Overpass returns in OSM ID order,
-        // so also fetch an inner 2.5 km neighborhood ring to guarantee closest walking masjids appear.
-        val combinedElements = if (mainResponse.elements.size >= 360 && radiusMeters > 2_500) {
-            val innerQuery = buildOverpassQuery(center, radiusMeters = 2_500, limit = 200)
-            val innerElements = runCatching { queryOverpassWithFallback(innerQuery).elements }.getOrDefault(emptyList())
-            mainResponse.elements + innerElements
-        } else if (mainResponse.elements.isEmpty()) {
-            // Secondary named place_of_worship pass only when exact religion=muslim/building=mosque returned 0
+        val outerElements = outerDeferred.await()
+        val innerElements = innerDeferred?.await().orEmpty()
+        val combinedElements = if (outerElements.isEmpty() && innerElements.isEmpty()) {
             val nameFallbackQuery = buildOverpassNameFallbackQuery(center, radiusMeters, limit = 120)
             runCatching { queryOverpassWithFallback(nameFallbackQuery).elements }.getOrDefault(emptyList())
         } else {
-            mainResponse.elements
+            innerElements + outerElements
         }
 
-        return parseAndDeduplicateOverpassElements(
+        parseAndDeduplicateOverpassElements(
             elements = combinedElements,
             referenceForDistance = referenceForDistance,
             nowMillis = nowMillis,
             method = method,
-            madhab = madhab
+            madhab = madhab,
+            centerForFilter = center,
+            maxRadiusMeters = radiusMeters * 1.1
         )
     }
 
-    private suspend fun queryOverpassWithFallback(query: String): OverpassResponse {
-        val apis = listOf(overpassPrimary, overpassMirror) + extraOverpassMirrors
-        var lastError: Throwable? = null
-        for (api in apis) {
-            try {
-                return api.queryMasjids(query)
-            } catch (t: Throwable) {
-                lastError = t
+    private suspend fun queryOverpassWithFallback(query: String): OverpassResponse = coroutineScope {
+        val apis = (listOf(overpassPrimary, overpassMirror) + extraOverpassMirrors).distinct()
+        val channel = Channel<Result<OverpassResponse>>(apis.size)
+        val jobs = apis.mapIndexed { idx, api ->
+            async {
+                if (idx > 0) delay(idx * 250L)
+                val res = runCatching { api.queryMasjids(query) }
+                channel.trySend(res)
+                res
             }
+        }
+        var lastError: Throwable? = null
+        var failures = 0
+        try {
+            while (failures < apis.size) {
+                val res = channel.receive()
+                val ok = res.getOrNull()
+                if (ok != null) {
+                    return@coroutineScope ok
+                }
+                failures++
+                lastError = res.exceptionOrNull()
+            }
+        } finally {
+            jobs.forEach { it.cancel() }
+            channel.close()
         }
         throw lastError ?: IllegalStateException("All Overpass mirrors failed")
     }
@@ -560,49 +594,54 @@ class MasjidRepository(
         method: CalculationMethod,
         madhab: AsrMadhab,
         extraQueries: List<String> = emptyList()
-    ): List<Masjid> {
+    ): List<Masjid> = coroutineScope {
         val viewbox = buildSearchViewbox(center, radiusMeters)
-        val queries = (extraQueries + listOf("mosque", "masjid")).distinct()
-        val found = ArrayList<Masjid>()
+        val queries = (extraQueries + listOf("masjid", "mosque")).distinct()
+        val tightMaxRadius = radiusMeters * 1.15
 
-        for (q in queries) {
-            runCatching {
-                val nomResults = nominatimApi.searchPois(
-                    query = q,
-                    viewbox = viewbox,
-                    bounded = 1,
-                    limit = 35
-                )
-                found.addAll(
-                    parseNominatimPoiResults(
-                        results = nomResults,
-                        center = center,
-                        referenceForDistance = referenceForDistance,
-                        maxRadiusMeters = maxOf(radiusMeters * 1.35, 15_000.0),
-                        nowMillis = nowMillis,
-                        method = method,
-                        madhab = madhab
+        val nominatimDeferred = async {
+            val out = ArrayList<Masjid>()
+            for (q in queries) {
+                runCatching {
+                    val nomResults = nominatimApi.searchPois(
+                        query = q,
+                        viewbox = viewbox,
+                        bounded = 1,
+                        limit = 35
                     )
-                )
+                    out.addAll(
+                        parseNominatimPoiResults(
+                            results = nomResults,
+                            center = center,
+                            referenceForDistance = referenceForDistance,
+                            maxRadiusMeters = tightMaxRadius,
+                            nowMillis = nowMillis,
+                            method = method,
+                            madhab = madhab
+                        )
+                    )
+                }
+                if (out.size >= 15) break
             }
-            if (found.size >= 15) break
+            out
         }
 
-        if (found.size < 8) {
+        val photonDeferred = async {
+            val out = ArrayList<Masjid>()
             for (q in queries.take(2)) {
                 runCatching {
                     val photonResp = photonApi.search(
                         query = q,
                         lat = center.latitude,
                         lon = center.longitude,
-                        limit = 25
+                        limit = 30
                     )
-                    found.addAll(
+                    out.addAll(
                         parsePhotonFeatures(
                             features = photonResp.features,
                             center = center,
                             referenceForDistance = referenceForDistance,
-                            maxRadiusMeters = maxOf(radiusMeters * 1.5, 20_000.0),
+                            maxRadiusMeters = tightMaxRadius,
                             nowMillis = nowMillis,
                             method = method,
                             madhab = madhab
@@ -610,8 +649,10 @@ class MasjidRepository(
                     )
                 }
             }
+            out
         }
-        return mergeAndDeduplicateMasjids(found)
+
+        mergeAndDeduplicateMasjids(nominatimDeferred.await() + photonDeferred.await())
     }
 
     private fun saveMasjidsToOfflineStore(newMasjids: List<Masjid>) {
@@ -686,25 +727,14 @@ class MasjidRepository(
         nowMillis: Long,
         method: CalculationMethod,
         madhab: AsrMadhab
-    ): List<Masjid> {
-        val local = loadSavedMasjids(
-            center = center,
-            referenceForDistance = referenceForDistance,
-            maxRadiusMeters = preferredRadiusMeters,
-            nowMillis = nowMillis,
-            method = method,
-            madhab = madhab
-        )
-        if (local.isNotEmpty()) return local
-        return loadSavedMasjids(
-            center = center,
-            referenceForDistance = referenceForDistance,
-            maxRadiusMeters = 20_000_000.0,
-            nowMillis = nowMillis,
-            method = method,
-            madhab = madhab
-        )
-    }
+    ): List<Masjid> = loadSavedMasjids(
+        center = center,
+        referenceForDistance = referenceForDistance,
+        maxRadiusMeters = preferredRadiusMeters.coerceAtMost(50_000.0),
+        nowMillis = nowMillis,
+        method = method,
+        madhab = madhab
+    )
 
     private fun loadSavedMasjids(
         center: LatLngPoint,
@@ -949,13 +979,14 @@ class MasjidRepository(
             val lat = String.format(Locale.US, "%.6f", center.latitude)
             val lng = String.format(Locale.US, "%.6f", center.longitude)
             return """
-                [out:json][timeout:18];
+                [out:json][timeout:14];
                 (
                   nwr["amenity"="place_of_worship"]["religion"="muslim"](around:$radiusMeters,$lat,$lng);
                   nwr["building"="mosque"](around:$radiusMeters,$lat,$lng);
                   nwr["building"="masjid"](around:$radiusMeters,$lat,$lng);
                   nwr["amenity"="mosque"](around:$radiusMeters,$lat,$lng);
                   nwr["landuse"="religious"]["religion"="muslim"](around:$radiusMeters,$lat,$lng);
+                  nwr["amenity"="place_of_worship"]["name"~"Masjid|Mosque|Jamia|Musalla|Musallah|Musjid|Eidgah|Markaz|Islamic Center",i](around:$radiusMeters,$lat,$lng);
                 );
                 out center $limit;
             """.trimIndent()
@@ -1148,12 +1179,20 @@ class MasjidRepository(
             referenceForDistance: LatLngPoint,
             nowMillis: Long,
             method: CalculationMethod,
-            madhab: AsrMadhab
+            madhab: AsrMadhab,
+            centerForFilter: LatLngPoint? = null,
+            maxRadiusMeters: Double? = null
         ): List<Masjid> {
             val byId = LinkedHashMap<String, Masjid>()
             for (el in elements) {
                 val lat = el.lat ?: el.center?.lat ?: continue
                 val lon = el.lon ?: el.center?.lon ?: continue
+                val point = LatLngPoint(lat, lon)
+                if (centerForFilter != null && maxRadiusMeters != null &&
+                    PrayerTimeCalculator.distanceMeters(centerForFilter, point) > maxRadiusMeters
+                ) {
+                    continue
+                }
                 val tags = el.tags.orEmpty()
                 val rawName = tags["name"] ?: tags["name:en"] ?: tags["alt_name"] ?: tags["official_name"]
                 val name = rawName?.trim()?.takeIf { it.isNotBlank() } ?: "Nearby Masjid"
@@ -1168,7 +1207,6 @@ class MasjidRepository(
                 ).joinToString(", ").trim()
                 val address = listOf(street, city).filter { it.isNotBlank() }.joinToString(", ")
                     .ifBlank { String.format(Locale.US, "%.4f, %.4f", lat, lon) }
-                val point = LatLngPoint(lat, lon)
                 val id = "${el.type ?: "node"}_${el.id}"
                 val wheelchair = when (tags["wheelchair"]?.lowercase(Locale.US)) {
                     "yes", "designated", "limited" -> true

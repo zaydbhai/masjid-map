@@ -12,6 +12,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -30,9 +31,9 @@ class HadithRepository(private val context: Context) {
     fun isBookOfflineReady(book: HadithBookInfo): Boolean {
         return when (book.sourceType) {
             HadithSourceType.AHMED_BASET_BOOK ->
-                File(cacheDir, "ahmed_${book.id}.json").exists()
+                File(cacheDir, "ahmed_${book.id}.json").let { it.exists() && it.length() > 100L }
             HadithSourceType.HISN_MUSLIM_JSON ->
-                File(cacheDir, "hisn_en.json").exists()
+                File(cacheDir, "hisn_en.json").let { it.exists() && it.length() > 100L }
             HadithSourceType.FAWAZ_SECTIONS,
             HadithSourceType.HADEETH_ENC ->
                 File(cacheDir, "book_complete_${book.id}.flag").exists()
@@ -49,22 +50,34 @@ class HadithRepository(private val context: Context) {
         runCatching { cacheDir.deleteRecursively() }
     }
 
-    suspend fun downloadBookOffline(book: HadithBookInfo) = withContext(Dispatchers.IO) {
+    suspend fun downloadBookOffline(
+        book: HadithBookInfo,
+        onSubProgress: (fraction: Float) -> Unit = {}
+    ) = withContext(Dispatchers.IO) {
         when (book.sourceType) {
             HadithSourceType.AHMED_BASET_BOOK -> {
-                getAhmedBasetBookJson(book)
+                downloadAhmedBasetBookToDisk(book, onSubProgress)
             }
             HadithSourceType.HISN_MUSLIM_JSON -> {
-                getHisnRootArray()
+                downloadFileToCache(
+                    cacheName = "hisn_en.json",
+                    urls = arrayOf(
+                        "https://cdn.jsdelivr.net/gh/wafaaelmaandy/Hisn-Muslim-Json@master/husn_en.json",
+                        "https://raw.githubusercontent.com/wafaaelmaandy/Hisn-Muslim-Json/master/husn_en.json"
+                    ),
+                    onSubProgress = onSubProgress
+                )
             }
             HadithSourceType.FAWAZ_SECTIONS -> {
-                downloadFawazFullBook(book)
+                downloadFawazFullBook(book, onSubProgress)
             }
             HadithSourceType.HADEETH_ENC -> {
                 val chapters = getChapters(book)
                 var totalEntries = 0
-                chapters.forEach { ch ->
+                val chTotal = chapters.size.coerceAtLeast(1)
+                chapters.forEachIndexed { idx, ch ->
                     totalEntries += getHadithsForChapter(book, ch).size
+                    onSubProgress(((idx + 1).toFloat() / chTotal).coerceIn(0f, 1f))
                 }
                 if (totalEntries == 0) {
                     throw IllegalStateException("Could not download ${book.titleEnglish} right now. Please try again when online.")
@@ -75,17 +88,53 @@ class HadithRepository(private val context: Context) {
     }
 
     suspend fun downloadAllBooksOffline(
-        onProgress: (completedBooks: Int, totalBooks: Int, currentBookTitle: String) -> Unit = { _, _, _ -> }
+        onProgress: (completedBooks: Int, totalBooks: Int, currentBookTitle: String) -> Unit = { _, _, _ -> },
+        onBookSubProgress: (completedBooks: Int, fractionInCurrentBook: Float, totalBooks: Int, currentBookTitle: String) -> Unit = { _, _, _, _ -> }
     ): Int = withContext(Dispatchers.IO) {
         val allBooks = HadithCatalog.top21Books
         val total = allBooks.size
         var done = 0
+        val failedBooks = ArrayList<HadithBookInfo>()
         for (book in allBooks) {
             if (!isBookOfflineReady(book)) {
-                downloadBookOffline(book)
+                try {
+                    downloadBookOffline(book) { frac ->
+                        onBookSubProgress(done, frac, total, book.titleEnglish)
+                    }
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    failedBooks.add(book)
+                }
             }
             done++
             onProgress(done, total, book.titleEnglish)
+            onBookSubProgress(done, 0f, total, book.titleEnglish)
+        }
+
+        if (failedBooks.isNotEmpty()) {
+            kotlinx.coroutines.delay(900L)
+            var lastError: Throwable? = null
+            for (book in failedBooks) {
+                if (isBookOfflineReady(book)) continue
+                try {
+                    downloadBookOffline(book) { frac ->
+                        onBookSubProgress((done - 1).coerceAtLeast(0), frac, total, "${book.titleEnglish} (retry)")
+                    }
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    lastError = t
+                }
+            }
+            val stillMissing = failedBooks.filter { !isBookOfflineReady(it) }
+            if (stillMissing.isNotEmpty() && lastError != null) {
+                throw IllegalStateException(
+                    "Downloaded ${getOfflineReadyBookIds().size}/$total books. Could not reach: ${
+                        stillMissing.take(3).joinToString(", ") { it.titleEnglish }
+                    } (${lastError.message ?: "network error"})."
+                )
+            }
         }
         getOfflineReadyBookIds().size
     }
@@ -219,23 +268,33 @@ class HadithRepository(private val context: Context) {
 
     // ---- 1. fawazahmed0/hadith-api (Section-based fast loading + Full book offline cache) ----
 
-    private fun downloadFawazFullBook(book: HadithBookInfo) {
+    private fun downloadFawazFullBook(
+        book: HadithBookInfo,
+        onSubProgress: (Float) -> Unit = {}
+    ) {
         val slug = book.fawazSlug ?: return
         getFawazInfoJson()
+        onSubProgress(0.1f)
 
         val engRaw = fetchHttpString(
             "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/eng-$slug.min.json",
-            "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/eng-$slug.json"
+            "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/eng-$slug.json",
+            "https://raw.githubusercontent.com/fawazahmed0/hadith-api/1/editions/eng-$slug.min.json",
+            "https://raw.githubusercontent.com/fawazahmed0/hadith-api/1/editions/eng-$slug.json"
         )
         splitAndCacheFawazSections(prefix = "fawaz_eng_$slug", rawJson = engRaw)
+        onSubProgress(0.6f)
 
         runCatching {
             val araRaw = fetchHttpString(
                 "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-$slug.min.json",
-                "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-$slug.json"
+                "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-$slug.json",
+                "https://raw.githubusercontent.com/fawazahmed0/hadith-api/1/editions/ara-$slug.min.json",
+                "https://raw.githubusercontent.com/fawazahmed0/hadith-api/1/editions/ara-$slug.json"
             )
             splitAndCacheFawazSections(prefix = "fawaz_ara_$slug", rawJson = araRaw)
         }
+        onSubProgress(1f)
 
         File(cacheDir, "book_complete_${book.id}.flag").writeText("1")
     }
@@ -406,14 +465,45 @@ class HadithRepository(private val context: Context) {
 
     // ---- 2. AhmedBaset/hadith-json (Complete books cached locally) ----
 
-    private fun getAhmedBasetBookJson(book: HadithBookInfo): JSONObject {
+    private fun ahmedBasetUrls(book: HadithBookInfo): Array<String> {
         val path = book.ahmedBasetPath ?: throw IllegalStateException("Missing path")
-        val raw = fetchCachedOrNetwork(
-            "ahmed_${book.id}.json",
-            "https://cdn.jsdelivr.net/gh/AhmedBaset/hadith-json@v1.2.0/db/by_book/$path.json",
-            "https://raw.githubusercontent.com/AhmedBaset/hadith-json/v1.2.0/db/by_book/$path.json"
+        // jsDelivr enforces a ~50MB package/file limit, so large encyclopedic collections
+        // such as Musnad Ahmad must prefer raw.githubusercontent.com directly.
+        val isLargeFile = book.id == "ahmad" || book.id == "mishkat"
+        return if (isLargeFile) {
+            arrayOf(
+                "https://raw.githubusercontent.com/AhmedBaset/hadith-json/v1.2.0/db/by_book/$path.json",
+                "https://raw.githubusercontent.com/AhmedBaset/hadith-json/main/db/by_book/$path.json",
+                "https://cdn.jsdelivr.net/gh/AhmedBaset/hadith-json@v1.2.0/db/by_book/$path.json",
+                "https://cdn.jsdelivr.net/gh/AhmedBaset/hadith-json@main/db/by_book/$path.json"
+            )
+        } else {
+            arrayOf(
+                "https://cdn.jsdelivr.net/gh/AhmedBaset/hadith-json@v1.2.0/db/by_book/$path.json",
+                "https://raw.githubusercontent.com/AhmedBaset/hadith-json/v1.2.0/db/by_book/$path.json",
+                "https://raw.githubusercontent.com/AhmedBaset/hadith-json/main/db/by_book/$path.json",
+                "https://cdn.jsdelivr.net/gh/AhmedBaset/hadith-json@main/db/by_book/$path.json"
+            )
+        }
+    }
+
+    private fun downloadAhmedBasetBookToDisk(
+        book: HadithBookInfo,
+        onSubProgress: (Float) -> Unit = {}
+    ) {
+        downloadFileToCache(
+            cacheName = "ahmed_${book.id}.json",
+            urls = ahmedBasetUrls(book),
+            onSubProgress = onSubProgress
         )
-        return JSONObject(raw)
+    }
+
+    private fun getAhmedBasetBookJson(book: HadithBookInfo): JSONObject {
+        val file = downloadFileToCache(
+            cacheName = "ahmed_${book.id}.json",
+            urls = ahmedBasetUrls(book)
+        )
+        return JSONObject(file.readText())
     }
 
     private fun getAhmedBasetChapters(book: HadithBookInfo): List<HadithChapter> {
@@ -571,6 +661,87 @@ class HadithRepository(private val context: Context) {
         return result
     }
 
+    private fun downloadFileToCache(
+        cacheName: String,
+        urls: Array<String>,
+        onSubProgress: (Float) -> Unit = {}
+    ): File {
+        val file = File(cacheDir, cacheName)
+        if (file.exists() && file.length() > 100L) {
+            onSubProgress(1f)
+            return file
+        }
+        if (!networkMonitor.isCurrentlyOnline()) {
+            throw IllegalStateException("Offline: book is not downloaded yet.")
+        }
+
+        val permanentlyMissing = HashSet<String>()
+        var lastError: Throwable? = null
+        for (attempt in 0 until 2) {
+            if (attempt > 0) {
+                Thread.sleep(600L)
+            }
+            for (url in urls) {
+                if (permanentlyMissing.contains(url)) continue
+                val tmp = File(cacheDir, "$cacheName.tmp")
+                try {
+                    val req = Request.Builder().url(url).build()
+                    NetworkClients.downloadOkHttpClient.newCall(req).execute().use { resp ->
+                        if (resp.code == 404 || resp.code == 410) {
+                            permanentlyMissing.add(url)
+                            throw IllegalStateException("HTTP ${resp.code} for $url")
+                        }
+                        if (!resp.isSuccessful) {
+                            throw IllegalStateException("HTTP ${resp.code} for $url")
+                        }
+                        val body = resp.body ?: throw IllegalStateException("Empty response for $url")
+                        val contentLen = body.contentLength()
+                        var copied = 0L
+                        var nextEmitThreshold = 262_144L
+                        body.byteStream().use { input ->
+                            FileOutputStream(tmp).use { output ->
+                                val buffer = ByteArray(16 * 1024)
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read < 0) break
+                                    output.write(buffer, 0, read)
+                                    copied += read
+                                    if (contentLen > 0L && copied >= nextEmitThreshold) {
+                                        onSubProgress((copied.toFloat() / contentLen.toFloat()).coerceIn(0f, 0.99f))
+                                        nextEmitThreshold = copied + 262_144L
+                                    }
+                                }
+                            }
+                        }
+                        if (tmp.length() <= 100L) {
+                            throw IllegalStateException("Downloaded file too small (${tmp.length()} bytes)")
+                        }
+                        // Quick structural sanity check on the first non-whitespace char without reading whole file
+                        val firstChar = tmp.inputStream().bufferedReader().use { r ->
+                            var c = r.read()
+                            while (c != -1 && c.toChar().isWhitespace()) c = r.read()
+                            if (c == -1) null else c.toChar()
+                        }
+                        if (firstChar != '{' && firstChar != '[') {
+                            throw IllegalStateException("Unexpected non-JSON payload from $url")
+                        }
+                        if (file.exists()) file.delete()
+                        if (!tmp.renameTo(file)) {
+                            tmp.copyTo(file, overwrite = true)
+                            tmp.delete()
+                        }
+                        onSubProgress(1f)
+                        return file
+                    }
+                } catch (t: Throwable) {
+                    runCatching { tmp.delete() }
+                    lastError = t
+                }
+            }
+        }
+        throw lastError ?: IllegalStateException("Unable to download Hadith file right now.")
+    }
+
     private fun fetchCachedOrNetwork(cacheName: String, vararg urls: String): String {
         val file = File(cacheDir, cacheName)
         if (file.exists() && file.length() > 2) {
@@ -586,17 +757,26 @@ class HadithRepository(private val context: Context) {
             throw IllegalStateException("Offline: book chapter is not downloaded yet.")
         }
         var lastError: Throwable? = null
-        for (url in urls) {
-            try {
-                val request = Request.Builder().url(url).build()
-                NetworkClients.okHttpClient.newCall(request).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        throw IllegalStateException("HTTP ${resp.code} for $url")
+        val permanentlyMissing = HashSet<String>()
+        for (attempt in 0 until 2) {
+            if (attempt > 0) Thread.sleep(450L)
+            for (url in urls) {
+                if (permanentlyMissing.contains(url)) continue
+                try {
+                    val request = Request.Builder().url(url).build()
+                    NetworkClients.downloadOkHttpClient.newCall(request).execute().use { resp ->
+                        if (resp.code == 404 || resp.code == 410) {
+                            permanentlyMissing.add(url)
+                            throw IllegalStateException("HTTP ${resp.code} for $url")
+                        }
+                        if (!resp.isSuccessful) {
+                            throw IllegalStateException("HTTP ${resp.code} for $url")
+                        }
+                        return resp.body?.string() ?: throw IllegalStateException("Empty response")
                     }
-                    return resp.body?.string() ?: throw IllegalStateException("Empty response")
+                } catch (t: Throwable) {
+                    lastError = t
                 }
-            } catch (t: Throwable) {
-                lastError = t
             }
         }
         throw lastError ?: IllegalStateException("Offline: book chapter is not downloaded yet.")

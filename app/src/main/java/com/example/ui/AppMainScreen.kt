@@ -520,6 +520,11 @@ fun AppMainScreen(
         )
     }
 
+    LaunchedEffect(state.offlineLibraryStatus) {
+        quranViewModel.refreshCachedState()
+        hadithViewModel.refreshOfflineState()
+    }
+
     // Offline Library & Area Map Pack Sheet
     if (state.showOfflineSheet) {
         OfflinePackSheet(
