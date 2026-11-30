@@ -6,7 +6,9 @@ import android.content.Context
 import androidx.glance.appwidget.updateAll
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.AppSoundEffects
 import com.example.audio.QuranPlaybackController
+import com.example.audio.SoundEffectType
 import com.example.data.AdhanAudioPlayer
 import com.example.data.BookmarksAndMasjidExtrasRepository
 import com.example.data.HadithRepository
@@ -23,6 +25,7 @@ import com.example.domain.ArabicFontOption
 import com.example.domain.AsrMadhab
 import com.example.domain.CalculationMethod
 import com.example.domain.CurrencyPreset
+import com.example.domain.DuaSituationCategory
 import com.example.domain.EnglishFontOption
 import com.example.domain.GeoFormatters
 import com.example.domain.HadithCatalog
@@ -180,6 +183,10 @@ data class MasjidMapUiState(
     val showWorshipSheet: Boolean = false,
     val showZakatSheet: Boolean = false,
     val showDuasSheet: Boolean = false,
+    val duasInitialCategory: DuaSituationCategory? = null,
+    val showMoreToolsSheet: Boolean = false,
+    val showTopicsSearchSheet: Boolean = false,
+    val topicsSearchInitialQuery: String = "",
     val showLegalSheet: Boolean = false,
     val isSavingAreaOffline: Boolean = false,
     val areaTileProgressText: String? = null,
@@ -197,7 +204,8 @@ data class MasjidMapUiState(
     val hasCompletedHomeOnboarding: Boolean = false,
     val hasCompletedMasjidsOnboarding: Boolean = false,
     val hasCompletedQuranOnboarding: Boolean = false,
-    val hasCompletedHadithOnboarding: Boolean = false
+    val hasCompletedHadithOnboarding: Boolean = false,
+    val soundEffectsEnabled: Boolean = true
 )
 
 class MasjidMapViewModel(application: Application) : AndroidViewModel(application) {
@@ -239,6 +247,9 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
     init {
         OfflineMapTileCache.ensureOsmdroidConfigured(appContext)
         PrayerAlarmScheduler.ensureChannelsCreated(appContext)
+        AppSoundEffects.attachPlaybackGuard {
+            QuranPlaybackController.getInstance(appContext).snapshot.value.isPlaying
+        }
 
         viewModelScope.launch {
             networkMonitor.isOnline.collect { online ->
@@ -251,6 +262,11 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
                 val hasNewCompletion = batch.completionTick > lastObservedCompletionTick
                 if (hasNewCompletion) {
                     lastObservedCompletionTick = batch.completionTick
+                    if (!batch.isDownloading && !batch.completionMessage.isNullOrBlank() &&
+                        !batch.completionMessage.contains("cancel", ignoreCase = true)
+                    ) {
+                        AppSoundEffects.play(appContext, SoundEffectType.SUCCESS_CHIME)
+                    }
                 }
                 _uiState.update {
                     it.copy(
@@ -318,6 +334,7 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
 
         viewModelScope.launch {
             prefs.settingsFlow.collect { settings ->
+                AppSoundEffects.isEnabled = settings.soundEffectsEnabled
                 val current = _uiState.value
                 val savedLoc = if (!restoredSavedLocation && settings.lastLocation != null) {
                     restoredSavedLocation = true
@@ -486,6 +503,7 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
                         hasCompletedMasjidsOnboarding = settings.hasCompletedMasjidsOnboarding,
                         hasCompletedQuranOnboarding = settings.hasCompletedQuranOnboarding,
                         hasCompletedHadithOnboarding = settings.hasCompletedHadithOnboarding,
+                        soundEffectsEnabled = settings.soundEffectsEnabled,
                         leaveForMasjidInfo = computeLeaveInfoForState(
                             it.copy(
                                 userLocation = effectiveUserLoc,
@@ -1009,6 +1027,7 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun toggleFavoriteMasjid(masjidId: String) {
         extrasRepo.toggleFavoriteMasjid(masjidId)
+        AppSoundEffects.play(appContext, SoundEffectType.BOOKMARK_SAVE)
     }
 
     fun toggleHomeMasjid(masjid: Masjid) {
@@ -1081,6 +1100,7 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun toggleHadithOfTheDayBookmark() {
         extrasRepo.toggleHadithBookmark(_uiState.value.hadithOfTheDay)
+        AppSoundEffects.play(appContext, SoundEffectType.BOOKMARK_SAVE)
     }
 
     fun toggleViewMode(mode: ViewMode) {
@@ -1301,12 +1321,32 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
         _uiState.update { it.copy(showZakatSheet = false) }
     }
 
-    fun openDuasSheet() {
-        _uiState.update { it.copy(showDuasSheet = true) }
+    fun openDuasSheet(initialCategory: DuaSituationCategory? = null) {
+        _uiState.update { it.copy(showDuasSheet = true, duasInitialCategory = initialCategory) }
     }
 
     fun closeDuasSheet() {
-        _uiState.update { it.copy(showDuasSheet = false) }
+        _uiState.update { it.copy(showDuasSheet = false, duasInitialCategory = null) }
+    }
+
+    fun openMoreToolsSheet() {
+        _uiState.update { it.copy(showMoreToolsSheet = true) }
+    }
+
+    fun closeMoreToolsSheet() {
+        _uiState.update { it.copy(showMoreToolsSheet = false) }
+    }
+
+    fun openTopicsSearchSheet(initialQuery: String = "") {
+        _uiState.update {
+            it.copy(showTopicsSearchSheet = true, topicsSearchInitialQuery = initialQuery)
+        }
+    }
+
+    fun closeTopicsSearchSheet() {
+        _uiState.update {
+            it.copy(showTopicsSearchSheet = false, topicsSearchInitialQuery = "")
+        }
     }
 
     fun toggleWheelchairFilter() {
@@ -1323,6 +1363,7 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun cyclePrayerLogStatus(prayer: PrayerName) {
         worshipTrackerRepo.cyclePrayerStatus(prayer)
+        AppSoundEffects.play(appContext, SoundEffectType.SUCCESS_CHIME)
     }
 
     fun adjustQadaCount(prayer: PrayerName, delta: Int) {
@@ -1882,6 +1923,11 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun setTajwidEnabled(enabled: Boolean) {
         viewModelScope.launch { prefs.setTajwidEnabled(enabled) }
+    }
+
+    fun setSoundEffectsEnabled(enabled: Boolean) {
+        AppSoundEffects.isEnabled = enabled
+        viewModelScope.launch { prefs.setSoundEffectsEnabled(enabled) }
     }
 
     fun startInteractiveWalkthrough() {

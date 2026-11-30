@@ -38,6 +38,10 @@ data class QuranPlaybackSnapshot(
     val autoAdvanceAyah: Boolean = true,
     val sleepTimerOption: SleepTimerOption = SleepTimerOption.OFF,
     val sleepTimerRemainingSec: Int = 0,
+    val ayahRepeatTarget: Int = 1, // 1, 3, 5, or 0 (infinite)
+    val currentAyahRepeatDone: Int = 0,
+    val loopRangeStartAyah: Int? = null,
+    val loopRangeEndAyah: Int? = null,
     val errorMessage: String? = null
 )
 
@@ -245,6 +249,68 @@ class QuranPlaybackController private constructor(context: Context) {
         }
     }
 
+    fun cycleAyahRepeat() {
+        val nextTarget = when (_snapshot.value.ayahRepeatTarget) {
+            1 -> 3
+            3 -> 5
+            5 -> 0 // infinite
+            else -> 1
+        }
+        _snapshot.update {
+            it.copy(
+                ayahRepeatTarget = nextTarget,
+                currentAyahRepeatDone = 0
+            )
+        }
+        val st = _snapshot.value
+        val surah = st.playingSurah
+        val ayah = st.playingAyah
+        if (surah != null && ayah != null && st.isPlaying) {
+            scheduleLookaheadPrefetch(surah, ayah, st.reciter)
+        }
+    }
+
+    fun setLoopRange(startAyah: Int?, endAyah: Int?) {
+        val st = _snapshot.value
+        val surahNum = st.playingSurah
+        val maxAyah = surahNum?.let { SurahCatalog.byNumber(it).ayahCount } ?: 286
+        if (startAyah == null || endAyah == null) {
+            _snapshot.update {
+                it.copy(loopRangeStartAyah = startAyah?.coerceIn(1, maxAyah), loopRangeEndAyah = null)
+            }
+            return
+        }
+        val low = minOf(startAyah, endAyah).coerceIn(1, maxAyah)
+        val high = maxOf(startAyah, endAyah).coerceIn(low, maxAyah)
+        _snapshot.update {
+            it.copy(
+                loopRangeStartAyah = low,
+                loopRangeEndAyah = high,
+                currentAyahRepeatDone = 0
+            )
+        }
+        val playingAyah = st.playingAyah
+        if (surahNum != null && playingAyah != null) {
+            if (playingAyah !in low..high && (st.isPlaying || st.isBuffering)) {
+                playAyah(surahNum, low, st.reciter)
+            } else if (st.isPlaying) {
+                scheduleLookaheadPrefetch(surahNum, playingAyah, st.reciter)
+            }
+        }
+    }
+
+    fun clearLoopRange() {
+        _snapshot.update {
+            it.copy(loopRangeStartAyah = null, loopRangeEndAyah = null, currentAyahRepeatDone = 0)
+        }
+        val st = _snapshot.value
+        val surah = st.playingSurah
+        val ayah = st.playingAyah
+        if (surah != null && ayah != null && st.isPlaying) {
+            scheduleLookaheadPrefetch(surah, ayah, st.reciter)
+        }
+    }
+
     fun setSleepTimer(option: SleepTimerOption) {
         sleepTimerJob?.cancel()
         val mins = option.durationMinutes
@@ -300,6 +366,9 @@ class QuranPlaybackController private constructor(context: Context) {
                 durationMs = 0L,
                 sleepTimerOption = SleepTimerOption.OFF,
                 sleepTimerRemainingSec = 0,
+                currentAyahRepeatDone = 0,
+                loopRangeStartAyah = null,
+                loopRangeEndAyah = null,
                 errorMessage = null
             )
         }
@@ -313,7 +382,8 @@ class QuranPlaybackController private constructor(context: Context) {
     fun playAyah(
         surahNumber: Int,
         ayahNumber: Int,
-        reciter: QuranReciterOption = _snapshot.value.reciter
+        reciter: QuranReciterOption = _snapshot.value.reciter,
+        preserveRepeatCounter: Boolean = false
     ) {
         playJob?.cancel()
         prefetchJob?.cancel()
@@ -324,6 +394,7 @@ class QuranPlaybackController private constructor(context: Context) {
         playJob = scope.launch {
             val alreadyCached = audioPlayer.isAyahCached(reciter, surahNumber, safeAyah)
             _snapshot.update {
+                val sameSurah = it.playingSurah == surahNumber
                 it.copy(
                     playingSurah = surahNumber,
                     playingAyah = safeAyah,
@@ -333,6 +404,9 @@ class QuranPlaybackController private constructor(context: Context) {
                     progressFraction = 0f,
                     positionMs = 0L,
                     durationMs = 0L,
+                    currentAyahRepeatDone = if (preserveRepeatCounter) it.currentAyahRepeatDone else 0,
+                    loopRangeStartAyah = if (sameSurah) it.loopRangeStartAyah else null,
+                    loopRangeEndAyah = if (sameSurah) it.loopRangeEndAyah else null,
                     errorMessage = null
                 )
             }
@@ -361,44 +435,59 @@ class QuranPlaybackController private constructor(context: Context) {
                     onCompletion = {
                         progressJob?.cancel()
                         val st = _snapshot.value
-                        if (safeAyah >= surahInfo.ayahCount && st.sleepTimerOption == SleepTimerOption.END_OF_SURAH) {
-                            stopAudio()
-                        } else if (st.autoAdvanceAyah) {
-                            if (safeAyah < surahInfo.ayahCount) {
-                                val nextAyah = safeAyah + 1
-                                if (audioPlayer.isAyahCached(st.reciter, surahNumber, nextAyah) ||
-                                    networkMonitor.isCurrentlyOnline()
-                                ) {
-                                    playAyah(surahNumber, nextAyah, st.reciter)
-                                } else {
-                                    val nextCachedAyah = (nextAyah..surahInfo.ayahCount).firstOrNull { candidate ->
-                                        audioPlayer.isAyahCached(st.reciter, surahNumber, candidate)
-                                    }
-                                    if (nextCachedAyah != null) {
-                                        playAyah(surahNumber, nextCachedAyah, st.reciter)
-                                    } else {
-                                        _snapshot.update {
-                                            it.copy(
-                                                isPlaying = false,
-                                                isBuffering = false,
-                                                progressFraction = 1f,
-                                                errorMessage = "Reached end of downloaded offline audio for this Surah."
-                                            )
-                                        }
-                                        syncServiceState()
-                                    }
-                                }
+                        val step = resolveNextAyahStep(
+                            currentAyah = safeAyah,
+                            surahAyahCount = surahInfo.ayahCount,
+                            ayahRepeatTarget = st.ayahRepeatTarget,
+                            currentAyahRepeatDone = st.currentAyahRepeatDone,
+                            loopRangeStartAyah = st.loopRangeStartAyah,
+                            loopRangeEndAyah = st.loopRangeEndAyah,
+                            autoAdvanceAyah = st.autoAdvanceAyah
+                        )
+                        val loopFinishedSurah = safeAyah >= surahInfo.ayahCount &&
+                            st.sleepTimerOption == SleepTimerOption.END_OF_SURAH &&
+                            step.nextAyah != safeAyah
+                        if (loopFinishedSurah || step.nextAyah == null) {
+                            if (st.sleepTimerOption == SleepTimerOption.END_OF_SURAH && safeAyah >= surahInfo.ayahCount) {
+                                stopAudio()
                             } else {
                                 _snapshot.update {
                                     it.copy(
                                         isPlaying = false,
-                                        progressFraction = 1f
+                                        progressFraction = 1f,
+                                        currentAyahRepeatDone = 0
                                     )
                                 }
                                 syncServiceState()
                             }
+                        } else if (step.isRepeatingSameAyah) {
+                            _snapshot.update { it.copy(currentAyahRepeatDone = step.nextRepeatDone) }
+                            playAyah(surahNumber, safeAyah, st.reciter, preserveRepeatCounter = true)
                         } else {
-                            playAyah(surahNumber, safeAyah, st.reciter)
+                            val targetAyah = step.nextAyah
+                            if (audioPlayer.isAyahCached(st.reciter, surahNumber, targetAyah) ||
+                                networkMonitor.isCurrentlyOnline()
+                            ) {
+                                playAyah(surahNumber, targetAyah, st.reciter)
+                            } else {
+                                val nextCachedAyah = (targetAyah..surahInfo.ayahCount).firstOrNull { candidate ->
+                                    audioPlayer.isAyahCached(st.reciter, surahNumber, candidate)
+                                }
+                                if (nextCachedAyah != null) {
+                                    playAyah(surahNumber, nextCachedAyah, st.reciter)
+                                } else {
+                                    _snapshot.update {
+                                        it.copy(
+                                            isPlaying = false,
+                                            isBuffering = false,
+                                            progressFraction = 1f,
+                                            currentAyahRepeatDone = 0,
+                                            errorMessage = "Reached end of downloaded offline audio for this Surah."
+                                        )
+                                    }
+                                    syncServiceState()
+                                }
+                            }
                         }
                     },
                     onError = { err ->
@@ -435,10 +524,19 @@ class QuranPlaybackController private constructor(context: Context) {
     ) {
         prefetchJob?.cancel()
         val surahInfo = SurahCatalog.byNumber(surahNumber)
-        if (!_snapshot.value.autoAdvanceAyah || currentAyah >= surahInfo.ayahCount) return
+        val st = _snapshot.value
+        val step = resolveNextAyahStep(
+            currentAyah = currentAyah,
+            surahAyahCount = surahInfo.ayahCount,
+            ayahRepeatTarget = st.ayahRepeatTarget,
+            currentAyahRepeatDone = st.currentAyahRepeatDone,
+            loopRangeStartAyah = st.loopRangeStartAyah,
+            loopRangeEndAyah = st.loopRangeEndAyah,
+            autoAdvanceAyah = st.autoAdvanceAyah
+        )
+        val nextAyah = step.nextAyah ?: return
 
         prefetchJob = scope.launch(Dispatchers.IO) {
-            val nextAyah = currentAyah + 1
             runCatching {
                 val nextFile = audioPlayer.ensureAyahAudioCached(reciter, surahNumber, nextAyah)
                 if (!isActive) return@runCatching
@@ -446,14 +544,13 @@ class QuranPlaybackController private constructor(context: Context) {
                     val cur = _snapshot.value
                     if (cur.playingSurah == surahNumber &&
                         cur.playingAyah == currentAyah &&
-                        cur.reciter == reciter &&
-                        cur.autoAdvanceAyah
+                        cur.reciter == reciter
                     ) {
                         audioPlayer.prepareNextLocalFile(nextFile, cur.playbackSpeed)
                     }
                 }
             }
-            val secondNext = currentAyah + 2
+            val secondNext = nextAyah + 1
             if (isActive && secondNext <= surahInfo.ayahCount) {
                 runCatching {
                     audioPlayer.ensureAyahAudioCached(reciter, surahNumber, secondNext)
@@ -510,6 +607,12 @@ class QuranPlaybackController private constructor(context: Context) {
         }
     }
 
+    data class AyahStepDecision(
+        val nextAyah: Int?,
+        val isRepeatingSameAyah: Boolean,
+        val nextRepeatDone: Int
+    )
+
     companion object {
         @Volatile
         private var instance: QuranPlaybackController? = null
@@ -518,5 +621,54 @@ class QuranPlaybackController private constructor(context: Context) {
             instance ?: synchronized(this) {
                 instance ?: QuranPlaybackController(context).also { instance = it }
             }
+
+        fun resolveNextAyahStep(
+            currentAyah: Int,
+            surahAyahCount: Int,
+            ayahRepeatTarget: Int,
+            currentAyahRepeatDone: Int,
+            loopRangeStartAyah: Int?,
+            loopRangeEndAyah: Int?,
+            autoAdvanceAyah: Boolean
+        ): AyahStepDecision {
+            val completedCount = currentAyahRepeatDone + 1
+            if (ayahRepeatTarget == 0 || completedCount < ayahRepeatTarget) {
+                return AyahStepDecision(
+                    nextAyah = currentAyah,
+                    isRepeatingSameAyah = true,
+                    nextRepeatDone = completedCount
+                )
+            }
+            if (loopRangeStartAyah != null && loopRangeEndAyah != null) {
+                val low = minOf(loopRangeStartAyah, loopRangeEndAyah).coerceIn(1, surahAyahCount)
+                val high = maxOf(loopRangeStartAyah, loopRangeEndAyah).coerceIn(low, surahAyahCount)
+                val nextInLoop = if (currentAyah < low || currentAyah >= high) low else currentAyah + 1
+                return AyahStepDecision(
+                    nextAyah = nextInLoop,
+                    isRepeatingSameAyah = nextInLoop == currentAyah,
+                    nextRepeatDone = 0
+                )
+            }
+            if (!autoAdvanceAyah) {
+                return AyahStepDecision(
+                    nextAyah = currentAyah,
+                    isRepeatingSameAyah = true,
+                    nextRepeatDone = 0
+                )
+            }
+            return if (currentAyah < surahAyahCount) {
+                AyahStepDecision(
+                    nextAyah = currentAyah + 1,
+                    isRepeatingSameAyah = false,
+                    nextRepeatDone = 0
+                )
+            } else {
+                AyahStepDecision(
+                    nextAyah = null,
+                    isRepeatingSameAyah = false,
+                    nextRepeatDone = 0
+                )
+            }
+        }
     }
 }

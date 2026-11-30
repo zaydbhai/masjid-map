@@ -3,7 +3,6 @@ package com.example.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -65,11 +64,16 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.audio.AppSoundEffects
+import com.example.audio.SoundEffectType
 import com.example.domain.HadithBookCategory
 import com.example.domain.HadithBookInfo
 import com.example.domain.HadithChapter
 import com.example.domain.HadithEntry
 import com.example.domain.HadithSearchHit
+import com.example.ui.components.IslamicAmbientBackground
+import com.example.ui.components.LocalShareCardLauncher
+import com.example.ui.components.ShimmerSkeletonFeed
 import com.example.ui.components.walkthroughTarget
 import com.example.ui.theme.LocalReadingTypography
 
@@ -85,9 +89,11 @@ fun HadithScreen(
     val state by hadithViewModel.uiState.collectAsStateWithLifecycle()
     val reading = LocalReadingTypography.current
     val context = LocalContext.current
+    val launchShareCard = LocalShareCardLauncher.current
     val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(
-        alpha = if (reading.highContrastLargePrint) 0.9f else 0.55f
+        alpha = if (reading.highContrastLargePrint) 0.9f else 0.5f
     )
+    val cardSurface = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f)
     val bookmarkedIds = remember(state.bookmarkedHadiths) {
         state.bookmarkedHadiths.map { it.id }.toSet()
     }
@@ -96,10 +102,9 @@ fun HadithScreen(
         hadithViewModel.navigateBackInsideHadith()
     }
 
+    IslamicAmbientBackground(modifier = modifier) {
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+        modifier = Modifier.fillMaxSize()
     ) {
         val selectedBook = state.selectedBook
         val selectedChapter = state.selectedChapter
@@ -127,8 +132,8 @@ fun HadithScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -192,7 +197,7 @@ fun HadithScreen(
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(24.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .walkthroughTarget("hadith_book_search_input")
@@ -207,7 +212,10 @@ fun HadithScreen(
                 ) {
                     FilterChip(
                         selected = false,
-                        onClick = onOpenAdhkar,
+                        onClick = {
+                            AppSoundEffects.play(context, SoundEffectType.SHEET_OPEN)
+                            onOpenAdhkar()
+                        },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Filled.SelfImprovement,
@@ -223,7 +231,10 @@ fun HadithScreen(
                     )
                     FilterChip(
                         selected = state.showSavedBookmarks,
-                        onClick = hadithViewModel::toggleSavedBookmarksView,
+                        onClick = {
+                            AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                            hadithViewModel.toggleSavedBookmarksView()
+                        },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Filled.Bookmark,
@@ -246,7 +257,10 @@ fun HadithScreen(
                         HadithBookCategory.entries.forEach { category ->
                             FilterChip(
                                 selected = !state.showSavedBookmarks && category == state.selectedCategory,
-                                onClick = { hadithViewModel.selectCategory(category) },
+                                onClick = {
+                                    AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                                    hadithViewModel.selectCategory(category)
+                                },
                                 label = { Text(category.displayName) },
                                 modifier = Modifier.testTag("hadith_cat_${category.name}")
                             )
@@ -260,15 +274,15 @@ fun HadithScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag("hadith_books_list"),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 if (state.showSavedBookmarks) {
                     if (state.bookmarkedHadiths.isEmpty()) {
                         item(key = "empty_hadith_bookmarks") {
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                color = cardSurface,
                                 border = BorderStroke(1.dp, borderColor),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -289,8 +303,11 @@ fun HadithScreen(
                                 hadith = saved,
                                 isBookmarked = true,
                                 borderColor = borderColor,
-                                onToggleBookmark = { hadithViewModel.toggleBookmark(saved) },
-                                onShare = { shareHadith(context, saved) }
+                                onToggleBookmark = {
+                                    AppSoundEffects.play(context, SoundEffectType.BOOKMARK_SAVE)
+                                    hadithViewModel.toggleBookmark(saved)
+                                },
+                                onShare = { launchShareCard(buildHadithSharePayload(saved)) }
                             )
                         }
                     }
@@ -324,7 +341,10 @@ fun HadithScreen(
                             borderColor = borderColor,
                             arabicFontFamily = reading.arabicFontFamily,
                             onDownloadOffline = { hadithViewModel.downloadBookOffline(book) },
-                            onClick = { hadithViewModel.openBook(book) },
+                            onClick = {
+                                AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                                hadithViewModel.openBook(book)
+                            },
                             modifier = if (index == 0) Modifier.walkthroughTarget("hadith_first_book_card") else Modifier
                         )
                     }
@@ -333,7 +353,7 @@ fun HadithScreen(
         } else {
             // Top Bar for Chapters / Hadiths
             Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLowest
+                color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.96f)
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -381,19 +401,11 @@ fun HadithScreen(
             }
 
             if (state.isLoadingChapters || state.isLoadingHadiths) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                        Text(
-                            text = "Loading ${selectedBook.titleEnglish}…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                ShimmerSkeletonFeed(
+                    count = 4,
+                    cardHeight = 128.dp,
+                    modifier = Modifier.fillMaxSize()
+                )
             } else if (state.errorMessage != null) {
                 Box(
                     modifier = Modifier
@@ -430,7 +442,10 @@ fun HadithScreen(
                             chapter = chapter,
                             borderColor = borderColor,
                             arabicFontFamily = reading.arabicFontFamily,
-                            onClick = { hadithViewModel.openChapter(chapter) }
+                            onClick = {
+                                AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                                hadithViewModel.openChapter(chapter)
+                            }
                         )
                     }
                 }
@@ -450,7 +465,7 @@ fun HadithScreen(
                             }
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(24.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 12.dp)
@@ -472,7 +487,7 @@ fun HadithScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("hadiths_reader_list"),
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         items(visibleHadiths, key = { it.id }) { hadith ->
@@ -480,14 +495,18 @@ fun HadithScreen(
                                 hadith = hadith,
                                 isBookmarked = bookmarkedIds.contains(hadith.id),
                                 borderColor = borderColor,
-                                onToggleBookmark = { hadithViewModel.toggleBookmark(hadith) },
-                                onShare = { shareHadith(context, hadith) }
+                                onToggleBookmark = {
+                                    AppSoundEffects.play(context, SoundEffectType.BOOKMARK_SAVE)
+                                    hadithViewModel.toggleBookmark(hadith)
+                                },
+                                onShare = { launchShareCard(buildHadithSharePayload(hadith)) }
                             )
                         }
                     }
                 }
             }
         }
+    }
     }
 }
 
@@ -499,7 +518,7 @@ private fun HadithSearchHitCard(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f),
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
@@ -539,7 +558,7 @@ private fun HadithBookCard(
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f),
         border = BorderStroke(1.dp, borderColor),
         modifier = modifier
             .fillMaxWidth()
@@ -681,7 +700,7 @@ private fun HadithChapterCard(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f),
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
@@ -745,7 +764,7 @@ private fun HadithNarrationCard(
 
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f),
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()

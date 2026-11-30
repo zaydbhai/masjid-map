@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -113,6 +113,9 @@ fun QuranListeningPage(
     onOpenTafsir: (QuranVerse) -> Unit,
     onWordTap: (QuranVerse, Int, String) -> Unit,
     onStop: () -> Unit,
+    onCycleAyahRepeat: () -> Unit = {},
+    onSetLoopRange: (Int?, Int?) -> Unit = { _, _ -> },
+    onClearLoopRange: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val reading = LocalReadingTypography.current
@@ -145,8 +148,7 @@ fun QuranListeningPage(
         onMinimize()
     }
 
-    Surface(
-        color = MaterialTheme.colorScheme.background,
+    IslamicAmbientBackground(
         modifier = modifier
             .fillMaxSize()
             .testTag("quran_listening_page")
@@ -224,11 +226,15 @@ fun QuranListeningPage(
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
+                    Box {
+                        IslamicHeroBackdropOverlay(alpha = 0.25f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                         Text(
                             text = surahInfo.nameArabic,
                             fontFamily = reading.arabicFontFamily,
@@ -326,7 +332,8 @@ fun QuranListeningPage(
                             }
                             DropdownMenu(
                                 expanded = showReciterMenu,
-                                onDismissRequest = { showReciterMenu = false }
+                                onDismissRequest = { showReciterMenu = false },
+                                modifier = Modifier.heightIn(max = 420.dp)
                             ) {
                                 QuranReciterOption.entries.forEach { option ->
                                     DropdownMenuItem(
@@ -351,6 +358,7 @@ fun QuranListeningPage(
                                 }
                             }
                         }
+                    }
                     }
                 }
 
@@ -452,7 +460,7 @@ fun QuranListeningPage(
                 // Live Synced Active Ayah Card
                 Surface(
                     shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.95f),
                     border = BorderStroke(1.dp, borderColor),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -806,9 +814,108 @@ fun QuranListeningPage(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = if (uiState.autoAdvanceAyah) "Continuous" else "Loop Ayah",
+                                text = if (uiState.autoAdvanceAyah) "Continuous" else "Single Ayah",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                // Hifz Memorization Bar: Per-Ayah Repeat (1×/3×/5×/∞) + A-B Range Loop
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val repeatActive = uiState.ayahRepeatTarget != 1
+                    val repeatLabel = when (uiState.ayahRepeatTarget) {
+                        0 -> "Repeat ∞"
+                        1 -> "Repeat 1×"
+                        else -> "Repeat ${uiState.ayahRepeatTarget}× (${uiState.currentAyahRepeatDone + 1}/${uiState.ayahRepeatTarget})"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (repeatActive) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = BorderStroke(1.dp, borderColor),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(onClick = onCycleAyahRepeat)
+                            .testTag("listening_hifz_repeat_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.RepeatOne,
+                                contentDescription = "Cycle Ayah repeat count",
+                                tint = if (repeatActive) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = repeatLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (repeatActive) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    val loopStart = uiState.loopRangeStartAyah
+                    val loopEnd = uiState.loopRangeEndAyah
+                    val loopReady = loopStart != null && loopEnd != null
+                    val loopText = when {
+                        loopReady -> "Loop $loopStart–$loopEnd · Clear"
+                        loopStart != null -> "A=$loopStart · Tap Set B ($playingAyahNum)"
+                        else -> "Set Loop A ($playingAyahNum)"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (loopReady || loopStart != null) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = BorderStroke(1.dp, borderColor),
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                when {
+                                    loopReady -> onClearLoopRange()
+                                    loopStart != null -> onSetLoopRange(loopStart, playingAyahNum)
+                                    else -> onSetLoopRange(playingAyahNum, null)
+                                }
+                            }
+                            .testTag("listening_hifz_ab_loop_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Repeat,
+                                contentDescription = "Hifz A-B Loop",
+                                tint = if (loopReady || loopStart != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = loopText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (loopReady || loopStart != null) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

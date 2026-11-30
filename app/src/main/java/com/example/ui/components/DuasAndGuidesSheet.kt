@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.content.Intent
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,23 +47,30 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.audio.AppSoundEffects
+import com.example.audio.SoundEffectType
 import com.example.domain.DuaSituationCategory
 import com.example.domain.IslamicGuidesCatalog
 import com.example.domain.SituationalDua
+import com.example.sharing.ShareCardPayload
 import com.example.ui.theme.LocalReadingTypography
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DuasAndGuidesSheet(
+    initialCategory: DuaSituationCategory? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val launchShareCard = LocalShareCardLauncher.current
     val reading = LocalReadingTypography.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf(DuaSituationCategory.ALL) }
+    var selectedCategory by remember(initialCategory) {
+        mutableStateOf(initialCategory ?: DuaSituationCategory.ALL)
+    }
     var selectedGuideId by remember { mutableStateOf(IslamicGuidesCatalog.practicalGuides.first().id) }
 
     val filteredDuas = remember(searchQuery, selectedCategory) {
@@ -119,12 +125,18 @@ fun DuasAndGuidesSheet(
             PrimaryTabRow(selectedTabIndex = selectedTab) {
                 Tab(
                     selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
+                    onClick = {
+                        AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                        selectedTab = 0
+                    },
                     text = { Text("Situational Duas") }
                 )
                 Tab(
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
+                    onClick = {
+                        AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                        selectedTab = 1
+                    },
                     text = { Text("Wudu · Salah · Umrah") }
                 )
             }
@@ -148,7 +160,10 @@ fun DuasAndGuidesSheet(
                     DuaSituationCategory.entries.forEach { cat ->
                         FilterChip(
                             selected = selectedCategory == cat,
-                            onClick = { selectedCategory = cat },
+                            onClick = {
+                                AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                                selectedCategory = cat
+                            },
                             label = { Text(cat.label) }
                         )
                     }
@@ -165,14 +180,18 @@ fun DuasAndGuidesSheet(
                             dua = dua,
                             arabicFont = reading.arabicFontFamily,
                             onShare = {
-                                val text = "${dua.title}\n\n${dua.arabic}\n${dua.transliteration}\n\n\"${dua.translation}\"\n(${dua.reference})"
-                                val intent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, text)
-                                }
-                                runCatching {
-                                    context.startActivity(Intent.createChooser(intent, "Share Dua"))
-                                }
+                                val plainText = "${dua.title}\n\n${dua.arabic}\n${dua.transliteration}\n\n\"${dua.translation}\"\n(${dua.reference})"
+                                launchShareCard(
+                                    ShareCardPayload(
+                                        categoryBadge = "Sunnah Dua",
+                                        title = dua.title,
+                                        arabicText = dua.arabic,
+                                        secondaryHeading = dua.transliteration,
+                                        bodyText = "\"${dua.translation}\"",
+                                        footerAttribution = dua.reference,
+                                        plainShareText = plainText
+                                    )
+                                )
                             }
                         )
                     }
@@ -187,7 +206,10 @@ fun DuasAndGuidesSheet(
                     IslamicGuidesCatalog.practicalGuides.forEach { guide ->
                         FilterChip(
                             selected = selectedGuideId == guide.id,
-                            onClick = { selectedGuideId = guide.id },
+                            onClick = {
+                                AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                                selectedGuideId = guide.id
+                            },
                             label = {
                                 Text(
                                     when (guide.id) {

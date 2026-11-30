@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Accessible
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
@@ -41,6 +42,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -59,6 +61,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.audio.AppSoundEffects
+import com.example.audio.SoundEffectType
 import com.example.domain.AppThemeMode
 import com.example.domain.ArabicFontOption
 import com.example.domain.AsrMadhab
@@ -80,6 +84,7 @@ fun SettingsSheet(
     selectedMadhab: AsrMadhab,
     selectedThemeMode: AppThemeMode,
     highContrastLargePrint: Boolean,
+    soundEffectsEnabled: Boolean,
     selectedArabicFont: ArabicFontOption,
     arabicFontSizeSp: Float,
     selectedEnglishFont: EnglishFontOption,
@@ -111,6 +116,7 @@ fun SettingsSheet(
     onSelectMadhab: (AsrMadhab) -> Unit,
     onSelectThemeMode: (AppThemeMode) -> Unit,
     onToggleHighContrastLargePrint: (Boolean) -> Unit,
+    onToggleSoundEffects: (Boolean) -> Unit,
     onSelectArabicFont: (ArabicFontOption) -> Unit,
     onSelectArabicFontSize: (Float) -> Unit,
     onSelectEnglishFont: (EnglishFontOption) -> Unit,
@@ -204,6 +210,50 @@ fun SettingsSheet(
                         checked = highContrastLargePrint,
                         onCheckedChange = onToggleHighContrastLargePrint,
                         modifier = Modifier.testTag("high_contrast_switch")
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Subtle UI & Tasbeeh Sound Effects",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Soft bead clicks, completion chimes, and quiet navigation taps",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = soundEffectsEnabled,
+                        onCheckedChange = { enabled ->
+                            onToggleSoundEffects(enabled)
+                            if (enabled) {
+                                AppSoundEffects.isEnabled = true
+                                AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                            }
+                        },
+                        modifier = Modifier.testTag("sound_effects_switch")
                     )
                 }
 
@@ -395,33 +445,103 @@ fun SettingsSheet(
                     }
 
                     Text(
-                        text = "Alert Sound & Adhan Audio",
+                        text = "Alert Sound & Live Adhan Voices",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         PrayerAlertSound.entries.forEach { sound ->
+                            val isSelected = alertSound == sound
                             val cachedOffline = cachedAdhanIds.contains(sound.id)
-                            FilterChip(
-                                selected = alertSound == sound,
-                                onClick = { onSelectAlertSound(sound) },
-                                leadingIcon = if (cachedOffline) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Filled.CheckCircle,
-                                            contentDescription = "Saved offline",
-                                            modifier = Modifier.size(16.dp)
-                                        )
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerLow
+                                },
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = borderAlpha)
                                     }
-                                } else null,
-                                label = { Text(sound.displayName) },
-                                modifier = Modifier.testTag("alert_sound_${sound.id}")
-                            )
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable { onSelectAlertSound(sound) }
+                                    .testTag("alert_sound_${sound.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        if (cachedOffline) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = "Saved offline",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        Column {
+                                            Text(
+                                                text = sound.displayName,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (sound.isAdhanAudio) {
+                                                Text(
+                                                    text = if (cachedOffline) "Saved offline · Ready" else "Tap play to download & preview",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    IconButton(
+                                        onClick = {
+                                            onSelectAlertSound(sound)
+                                            onPreviewAdhan(sound)
+                                        },
+                                        enabled = !isDownloadingAdhan,
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .testTag("preview_voice_${sound.id}")
+                                    ) {
+                                        if (isDownloadingAdhan && isSelected) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = if (!sound.isAdhanAudio || cachedOffline) {
+                                                    Icons.Filled.PlayArrow
+                                                } else {
+                                                    Icons.Filled.Download
+                                                },
+                                                contentDescription = "Preview ${sound.displayName}",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -455,7 +575,7 @@ fun SettingsSheet(
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text(if (isCached) "Preview Adhan" else "Download & Preview")
+                                    Text(if (isCached) "Preview Selected" else "Download & Preview")
                                 }
                             }
                             OutlinedButton(

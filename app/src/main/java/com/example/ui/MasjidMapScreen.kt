@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -79,12 +78,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.audio.AppSoundEffects
+import com.example.audio.SoundEffectType
 import com.example.domain.GeoFormatters
 import com.example.domain.Masjid
 import com.example.domain.NavigationProgress
 import com.example.domain.PrayerTimeCalculator
 import com.example.domain.TravelMode
 import com.example.ui.components.ActiveRouteCard
+import com.example.ui.components.IslamicAmbientBackground
 import com.example.ui.components.MasjidListView
 import com.example.ui.components.MasjidOpenStreetMap
 import com.example.ui.components.SelectedMasjidCard
@@ -144,29 +146,30 @@ fun MasjidMapScreen(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
-                    .padding(top = 114.dp)
-            ) {
-                MasjidListView(
-                    masjids = visibleMasjids,
-                    roadMetricsById = state.roadMetricsByMasjidId,
-                    selectedMasjid = state.selectedMasjid,
-                    favoriteMasjidIds = state.favoriteMasjidIds,
-                    travelMode = state.travelMode,
-                    isLoading = state.isLoadingMasjids,
-                    onSelectOnMap = { masjid ->
-                        viewModel.selectMasjid(masjid, switchToMap = true)
-                    },
-                    onToggleFavorite = { masjid ->
-                        viewModel.toggleFavoriteMasjid(masjid.id)
-                    },
-                    onRoute = { masjid -> viewModel.requestRouteTo(masjid) },
-                    onShowPrayerTimes = { masjid -> viewModel.openPrayerSheet(masjid) },
-                    modifier = Modifier.fillMaxSize()
-                )
+            IslamicAmbientBackground(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = 114.dp)
+                ) {
+                    MasjidListView(
+                        masjids = visibleMasjids,
+                        roadMetricsById = state.roadMetricsByMasjidId,
+                        selectedMasjid = state.selectedMasjid,
+                        favoriteMasjidIds = state.favoriteMasjidIds,
+                        travelMode = state.travelMode,
+                        isLoading = state.isLoadingMasjids,
+                        onSelectOnMap = { masjid ->
+                            viewModel.selectMasjid(masjid, switchToMap = true)
+                        },
+                        onToggleFavorite = { masjid ->
+                            viewModel.toggleFavoriteMasjid(masjid.id)
+                        },
+                        onRoute = { masjid -> viewModel.requestRouteTo(masjid) },
+                        onShowPrayerTimes = { masjid -> viewModel.openPrayerSheet(masjid) },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
         }
 
@@ -201,6 +204,7 @@ fun MasjidMapScreen(
                         focusManager.clearFocus()
                     },
                     onToggleViewMode = {
+                        AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
                         val next = if (state.viewMode == ViewMode.MAP) ViewMode.LIST else ViewMode.MAP
                         viewModel.toggleViewMode(next)
                     },
@@ -225,11 +229,26 @@ fun MasjidMapScreen(
                     favoritesCount = state.favoriteMasjidIds.size,
                     isEverythingDownloaded = state.offlineLibraryStatus.isEverythingDownloaded,
                     activeWalkthroughStepId = activeWalkthroughStepId,
-                    onToggleFavoritesFilter = viewModel::toggleFavoritesFilter,
-                    onToggleWheelchairFilter = viewModel::toggleWheelchairFilter,
-                    onOpenQibla = onOpenQiblaSheet,
-                    onSelectNearest = viewModel::selectNearestMasjid,
-                    onCycleRadius = viewModel::cycleSearchRadius,
+                    onToggleFavoritesFilter = {
+                        AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                        viewModel.toggleFavoritesFilter()
+                    },
+                    onToggleWheelchairFilter = {
+                        AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                        viewModel.toggleWheelchairFilter()
+                    },
+                    onOpenQibla = {
+                        AppSoundEffects.play(context, SoundEffectType.SHEET_OPEN)
+                        onOpenQiblaSheet()
+                    },
+                    onSelectNearest = {
+                        AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                        viewModel.selectNearestMasjid()
+                    },
+                    onCycleRadius = {
+                        AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                        viewModel.cycleSearchRadius()
+                    },
                     onOpenOfflineSheet = onOpenOfflineSheet,
                     onOpenNearestPrayerTimes = {
                         val target = state.selectedMasjid ?: visibleMasjids.firstOrNull()

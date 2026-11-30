@@ -338,20 +338,12 @@ fun QuranTafsirSheet(
 
                 when {
                     isLoading -> {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 28.dp),
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.CenterVertically
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                text = "Loading ${selectedTafsir.shortLabel} & caching Surah ${verse.chapter} offline…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            ShimmerSkeletonCard(height = 104.dp)
+                            ShimmerSkeletonCard(height = 124.dp)
                         }
                     }
 

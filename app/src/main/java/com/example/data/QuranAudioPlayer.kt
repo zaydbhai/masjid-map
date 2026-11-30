@@ -573,24 +573,50 @@ class QuranAudioPlayer(private val context: Context) {
             val globalAyah = SurahCatalog.globalAyahNumber(surahNumber, ayahNumber)
             val code = SurahCatalog.everyAyahCode(surahNumber, ayahNumber)
             val urls = LinkedHashSet<String>()
-            urls.add("https://cdn.islamic.network/quran/audio/${reciter.preferredBitrate}/${reciter.islamicNetworkEdition}/$globalAyah.mp3")
-            urls.add("https://cdn.islamic.network/quran/audio/128/${reciter.islamicNetworkEdition}/$globalAyah.mp3")
-            urls.add("https://cdn.islamic.network/quran/audio/192/${reciter.islamicNetworkEdition}/$globalAyah.mp3")
-            urls.add("https://cdn.islamic.network/quran/audio/64/${reciter.islamicNetworkEdition}/$globalAyah.mp3")
+            val edition = reciter.islamicNetworkEdition
+            if (!edition.isNullOrBlank()) {
+                urls.add("https://cdn.islamic.network/quran/audio/${reciter.preferredBitrate}/$edition/$globalAyah.mp3")
+                urls.add("https://cdn.islamic.network/quran/audio/128/$edition/$globalAyah.mp3")
+                urls.add("https://cdn.islamic.network/quran/audio/192/$edition/$globalAyah.mp3")
+                urls.add("https://cdn.islamic.network/quran/audio/64/$edition/$globalAyah.mp3")
+            }
             urls.add("https://everyayah.com/data/${reciter.everyAyahFolder}/$code.mp3")
             when (reciter) {
                 QuranReciterOption.MISHARY_ALAFASY -> {
                     urls.add("https://everyayah.com/data/Alafasy_64kbps/$code.mp3")
                 }
+                QuranReciterOption.ABDURRAHMAN_SUDAIS -> {
+                    urls.add("https://everyayah.com/data/Abdurrahmaan_As-Sudais_64kbps/$code.mp3")
+                }
+                QuranReciterOption.SAUD_SHURAIM -> {
+                    urls.add("https://everyayah.com/data/Saood_ash-Shuraym_64kbps/$code.mp3")
+                }
+                QuranReciterOption.MAHER_MUAIQLY -> {
+                    urls.add("https://everyayah.com/data/Maher_AlMuaiqly_64kbps/$code.mp3")
+                }
                 QuranReciterOption.AL_HUSARY -> {
                     urls.add("https://everyayah.com/data/Husary_64kbps/$code.mp3")
+                }
+                QuranReciterOption.AL_HUSARY_MUJAWWAD -> {
+                    urls.add("https://everyayah.com/data/Husary_Mujawwad_128kbps/$code.mp3")
                 }
                 QuranReciterOption.ABDUL_BASIT -> {
                     urls.add("https://everyayah.com/data/Abdul_Basit_Murattal_192kbps/$code.mp3")
                     urls.add("https://everyayah.com/data/Abdul_Basit_Murattal_64kbps/$code.mp3")
                 }
-                QuranReciterOption.URDU_SHAMSHAD_KHAN,
-                QuranReciterOption.ENGLISH_IBRAHIM_WALK -> Unit
+                QuranReciterOption.ABDUL_BASIT_MUJAWWAD -> {
+                    urls.add("https://everyayah.com/data/AbdulSamad_64kbps_QuranExplorer.Com/$code.mp3")
+                }
+                QuranReciterOption.ABU_BAKR_SHATRI -> {
+                    urls.add("https://everyayah.com/data/Abu_Bakr_Ash-Shaatree_64kbps/$code.mp3")
+                }
+                QuranReciterOption.ALI_HUDHAIFY -> {
+                    urls.add("https://everyayah.com/data/Hudhaify_64kbps/$code.mp3")
+                }
+                QuranReciterOption.AHMED_AJAMY -> {
+                    urls.add("https://everyayah.com/data/Ahmed_ibn_Ali_al-Ajamy_64kbps_QuranExplorer.Com/$code.mp3")
+                }
+                else -> Unit
             }
             return urls.toList()
         }

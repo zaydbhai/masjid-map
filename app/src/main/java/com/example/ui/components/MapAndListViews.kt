@@ -896,7 +896,7 @@ fun MasjidListView(
                 color = if (isSelected) {
                     MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.22f)
                 } else {
-                    MaterialTheme.colorScheme.surfaceContainerLowest
+                    MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f)
                 },
                 border = BorderStroke(
                     width = if (isSelected) 1.5.dp else 1.dp,

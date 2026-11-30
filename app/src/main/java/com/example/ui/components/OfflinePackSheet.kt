@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -402,7 +404,7 @@ fun OfflinePackSheet(
                 }
             }
 
-            // 4. Qur'an Audio Recitations (all 5 reciters × 114 Surahs, individually selectable)
+            // 4. Qur'an Audio Recitations (all 17 reciters × 114 Surahs, individually selectable)
             val allAudioComplete = libraryStatus.isAllAudioComplete
             val anyReciterSelected = selection.selectedReciterIds.isNotEmpty()
             SelectablePackCard(
@@ -429,47 +431,54 @@ fun OfflinePackSheet(
                 },
                 testTag = "offline_check_audio"
             ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState())
                 ) {
-                    QuranReciterOption.entries.forEach { reciter ->
-                        val doneSurahs = libraryStatus.cachedReciterSurahs(reciter)
-                        val complete = libraryStatus.isReciterComplete(reciter)
-                        val selected = selection.selectedReciterIds.contains(reciter.id)
-                        val remLabel = OfflineDownloadEstimator.formatSizeLabel(
-                            OfflineDownloadEstimator.remainingReciterMb(libraryStatus, reciter)
-                        )
-                        FilterChip(
-                            selected = complete || selected,
-                            enabled = !isDownloadingBatch && !complete,
-                            onClick = {
-                                val next = selection.selectedReciterIds.toMutableSet()
-                                if (selected) next.remove(reciter.id) else next.add(reciter.id)
-                                selection = selection.copy(selectedReciterIds = next)
-                            },
-                            leadingIcon = if (complete) {
-                                {
-                                    Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            } else null,
-                            label = {
-                                Text(
-                                    if (complete) {
-                                        "${reciter.shortLabel} ✓"
-                                    } else if (doneSurahs > 0) {
-                                        "${reciter.shortLabel} ($doneSurahs/114 · $remLabel)"
-                                    } else {
-                                        "${reciter.shortLabel} · $remLabel"
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        QuranReciterOption.entries.forEach { reciter ->
+                            val doneSurahs = libraryStatus.cachedReciterSurahs(reciter)
+                            val complete = libraryStatus.isReciterComplete(reciter)
+                            val selected = selection.selectedReciterIds.contains(reciter.id)
+                            val remLabel = OfflineDownloadEstimator.formatSizeLabel(
+                                OfflineDownloadEstimator.remainingReciterMb(libraryStatus, reciter)
+                            )
+                            FilterChip(
+                                selected = complete || selected,
+                                enabled = !isDownloadingBatch && !complete,
+                                onClick = {
+                                    val next = selection.selectedReciterIds.toMutableSet()
+                                    if (selected) next.remove(reciter.id) else next.add(reciter.id)
+                                    selection = selection.copy(selectedReciterIds = next)
+                                },
+                                leadingIcon = if (complete) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.CheckCircle,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                     }
-                                )
-                            },
-                            modifier = Modifier.testTag("offline_chip_reciter_${reciter.id}")
-                        )
+                                } else null,
+                                label = {
+                                    Text(
+                                        if (complete) {
+                                            "${reciter.shortLabel} ✓"
+                                        } else if (doneSurahs > 0) {
+                                            "${reciter.shortLabel} ($doneSurahs/114 · $remLabel)"
+                                        } else {
+                                            "${reciter.shortLabel} · $remLabel"
+                                        }
+                                    )
+                                },
+                                modifier = Modifier.testTag("offline_chip_reciter_${reciter.id}")
+                            )
+                        }
                     }
                 }
             }

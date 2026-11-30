@@ -1,8 +1,6 @@
 package com.example.ui
 
 import android.Manifest
-import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -10,12 +8,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.ui.Alignment
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
@@ -51,18 +52,25 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.audio.AppSoundEffects
+import com.example.audio.SoundEffectType
 import com.example.domain.JumuahTimes
 import com.example.domain.LatLngPoint
 import com.example.domain.Masjid
 import com.example.domain.PrayerName
 import com.example.domain.PrayerTimeCalculator
 import com.example.domain.SurahCatalog
+import com.example.sharing.ShareCardPayload
 import com.example.ui.components.AdhkarTasbeehSheet
 import com.example.ui.components.DuasAndGuidesSheet
+import com.example.ui.components.GlobalQuranMiniPlayer
 import com.example.ui.components.HijriCalendarDialog
 import com.example.ui.components.InteractiveWalkthroughOverlay
+import com.example.ui.components.IslamicShareSheet
 import com.example.ui.components.LegalAndPrivacySheet
+import com.example.ui.components.LocalShareCardLauncher
 import com.example.ui.components.LocalWalkthroughRegistry
+import com.example.ui.components.MoreToolsSheet
 import com.example.ui.components.OfflinePackSheet
 import com.example.ui.components.OnboardingSlideshowOverlay
 import com.example.ui.components.PrayerTimesSheet
@@ -71,6 +79,7 @@ import com.example.ui.components.QuranListeningPage
 import com.example.ui.components.QuranTafsirSheet
 import com.example.ui.components.QuranWordAnalysisSheet
 import com.example.ui.components.SettingsSheet
+import com.example.ui.components.TopicsAndSearchSheet
 import com.example.ui.components.WalkthroughCatalog
 import com.example.ui.components.WalkthroughRegistry
 import com.example.ui.components.WidgetCustomizerSheet
@@ -93,6 +102,7 @@ fun AppMainScreen(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val walkthroughRegistry = remember { WalkthroughRegistry() }
+    var activeSharePayload by remember { mutableStateOf<ShareCardPayload?>(null) }
     var walkthroughStepIndex by remember(state.onboardingTab, state.onboardingStage) { mutableIntStateOf(0) }
     val activeWalkthroughSteps = remember(state.onboardingTab, state.offlineLibraryStatus.isEverythingDownloaded) {
         WalkthroughCatalog.stepsFor(state.onboardingTab, state.offlineLibraryStatus.isEverythingDownloaded)
@@ -211,11 +221,15 @@ fun AppMainScreen(
             state.showWorshipSheet ||
             state.showZakatSheet ||
             state.showDuasSheet ||
+            state.showMoreToolsSheet ||
+            state.showTopicsSearchSheet ||
             state.showLegalSheet ||
             state.currentTab != MainTab.HOME
     ) {
         when {
             state.showLegalSheet -> masjidViewModel.closeLegalSheet()
+            state.showTopicsSearchSheet -> masjidViewModel.closeTopicsSearchSheet()
+            state.showMoreToolsSheet -> masjidViewModel.closeMoreToolsSheet()
             state.showWorshipSheet -> masjidViewModel.closeWorshipSheet()
             state.showZakatSheet -> masjidViewModel.closeZakatSheet()
             state.showDuasSheet -> masjidViewModel.closeDuasSheet()
@@ -230,7 +244,13 @@ fun AppMainScreen(
         }
     }
 
-    CompositionLocalProvider(LocalWalkthroughRegistry provides walkthroughRegistry) {
+    CompositionLocalProvider(
+        LocalWalkthroughRegistry provides walkthroughRegistry,
+        LocalShareCardLauncher provides { payload ->
+            AppSoundEffects.play(context, SoundEffectType.SHEET_OPEN)
+            activeSharePayload = payload
+        }
+    ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useNavigationRail = maxWidth >= 600.dp
 
@@ -239,7 +259,14 @@ fun AppMainScreen(
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 if (!useNavigationRail) {
-                    androidx.compose.foundation.layout.Column {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        GlobalQuranMiniPlayer(
+                            quranState = quranState,
+                            onOpenListeningPage = quranViewModel::openListeningPage,
+                            onTogglePlayPause = quranViewModel::togglePlayPauseSurah,
+                            onNextAyah = quranViewModel::playNextAyah,
+                            onStop = quranViewModel::stopAudio
+                        )
                         HorizontalDivider(
                             thickness = 1.dp,
                             color = MaterialTheme.colorScheme.outlineVariant.copy(
@@ -265,7 +292,10 @@ fun AppMainScreen(
                                 }
                                 NavigationBarItem(
                                     selected = selected,
-                                    onClick = { masjidViewModel.selectTab(tab) },
+                                    onClick = {
+                                        AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                                        masjidViewModel.selectTab(tab)
+                                    },
                                     icon = { Icon(imageVector = icon, contentDescription = tab.label) },
                                     label = { Text(tab.label) },
                                     modifier = tabModifier.testTag("nav_tab_${tab.name.lowercase()}")
@@ -301,7 +331,10 @@ fun AppMainScreen(
                             }
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { masjidViewModel.selectTab(tab) },
+                                onClick = {
+                                    AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                                    masjidViewModel.selectTab(tab)
+                                },
                                 icon = { Icon(imageVector = icon, contentDescription = tab.label) },
                                 label = { Text(tab.label) },
                                 modifier = tabModifier.testTag("nav_tab_${tab.name.lowercase()}")
@@ -316,49 +349,42 @@ fun AppMainScreen(
                     )
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    when (state.currentTab) {
-                        MainTab.HOME -> HomeScreen(
-                            state = state,
-                            onRequestLocation = requestLocationPermission,
-                            onOpenOfflineSheet = masjidViewModel::openOfflineSheet,
-                            onOpenSettings = masjidViewModel::openSettingsSheet,
-                            onOpenWidgetCustomizer = masjidViewModel::openWidgetSheet,
-                            onOpenQibla = masjidViewModel::openQiblaSheet,
-                            onOpenAdhkar = masjidViewModel::openAdhkarSheet,
-                            onOpenHijriDialog = masjidViewModel::openHijriDialog,
-                            onOpenWorship = masjidViewModel::openWorshipSheet,
-                            onOpenZakat = masjidViewModel::openZakatSheet,
-                            onOpenDuas = masjidViewModel::openDuasSheet,
-                            onQuickCyclePrayer = masjidViewModel::cyclePrayerLogStatus,
-                            onContinueQuran = { surah, ayah ->
-                                masjidViewModel.selectTab(MainTab.QURAN)
-                                quranViewModel.openSurah(surah, initialAyah = ayah)
-                            },
-                            onOpenSurah = { surah ->
-                                masjidViewModel.selectTab(MainTab.QURAN)
-                                quranViewModel.openSurah(surah)
-                            },
-                            onToggleHadithBookmark = masjidViewModel::toggleHadithOfTheDayBookmark,
-                            onSelectMasjidFromHome = { masjid, showTimes ->
-                                masjidViewModel.selectMasjid(masjid, switchToMap = true)
-                                masjidViewModel.selectTab(MainTab.MASJIDS)
-                                if (showTimes) {
-                                    masjidViewModel.openPrayerSheet(masjid)
-                                }
-                            },
-                            onOpenHomeMasjidTimes = {
-                                masjidViewModel.openHomeMasjidOnMap(openTimes = true)
-                            },
-                            onNavigateToHomeMasjid = {
-                                masjidViewModel.openHomeMasjidOnMap(startRoute = true)
-                            },
-                            onExitGeofenceQuietMode = masjidViewModel::exitMasjidQuietMode,
-                            onShiftPrayerDate = masjidViewModel::shiftHomeDate,
-                            onResetPrayerDate = masjidViewModel::resetHomeDateToToday,
-                            onNavigateTab = masjidViewModel::selectTab,
-                            activeWalkthroughStepId = if (state.onboardingTab == MainTab.HOME) activeWalkthroughStepId else null
-                        )
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        when (state.currentTab) {
+                            MainTab.HOME -> HomeScreen(
+                                state = state,
+                                onRequestLocation = requestLocationPermission,
+                                onOpenOfflineSheet = masjidViewModel::openOfflineSheet,
+                                onOpenSettings = masjidViewModel::openSettingsSheet,
+                                onOpenQibla = masjidViewModel::openQiblaSheet,
+                                onOpenAdhkar = masjidViewModel::openAdhkarSheet,
+                                onOpenHijriDialog = masjidViewModel::openHijriDialog,
+                                onOpenWorship = masjidViewModel::openWorshipSheet,
+                                onOpenMoreTools = masjidViewModel::openMoreToolsSheet,
+                                onOpenTopicsSearch = { masjidViewModel.openTopicsSearchSheet() },
+                                onQuickCyclePrayer = masjidViewModel::cyclePrayerLogStatus,
+                                onContinueQuran = { surah, ayah ->
+                                    masjidViewModel.selectTab(MainTab.QURAN)
+                                    quranViewModel.openSurah(surah, initialAyah = ayah)
+                                },
+                                onOpenSurah = { surah ->
+                                    masjidViewModel.selectTab(MainTab.QURAN)
+                                    quranViewModel.openSurah(surah)
+                                },
+                                onToggleHadithBookmark = masjidViewModel::toggleHadithOfTheDayBookmark,
+                                onOpenHomeMasjidTimes = {
+                                    masjidViewModel.openHomeMasjidOnMap(openTimes = true)
+                                },
+                                onNavigateToHomeMasjid = {
+                                    masjidViewModel.openHomeMasjidOnMap(startRoute = true)
+                                },
+                                onExitGeofenceQuietMode = masjidViewModel::exitMasjidQuietMode,
+                                onShiftPrayerDate = masjidViewModel::shiftHomeDate,
+                                onResetPrayerDate = masjidViewModel::resetHomeDateToToday,
+                                onNavigateTab = masjidViewModel::selectTab,
+                                activeWalkthroughStepId = if (state.onboardingTab == MainTab.HOME) activeWalkthroughStepId else null
+                            )
 
                         MainTab.MASJIDS -> MasjidMapScreen(
                             state = state,
@@ -382,11 +408,25 @@ fun AppMainScreen(
                             hadithViewModel = hadithViewModel,
                             activeWalkthroughStepId = if (state.onboardingTab == MainTab.HADITH) activeWalkthroughStepId else null
                         )
+                        }
+                    }
+                    if (useNavigationRail) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            GlobalQuranMiniPlayer(
+                                quranState = quranState,
+                                onOpenListeningPage = quranViewModel::openListeningPage,
+                                onTogglePlayPause = quranViewModel::togglePlayPauseSurah,
+                                onNextAyah = quranViewModel::playNextAyah,
+                                onStop = quranViewModel::stopAudio
+                            )
+                        }
                     }
                 }
             }
         }
-    }
     }
 
     // Per-Masjid Prayer Times Modal Bottom Sheet (with Favorite + Custom Iqamah & Jumu'ah + Share)
@@ -406,7 +446,8 @@ fun AppMainScreen(
             onSaveJumuahTimes = { first, second -> masjidViewModel.saveJumuahTimes(masjid.id, first, second) },
             onClearIqamahTimes = { masjidViewModel.clearIqamahTimes(masjid.id) },
             onShareMasjid = { target ->
-                shareMasjidDetails(context, target, masjidJumuah, masjidIqamah)
+                AppSoundEffects.play(context, SoundEffectType.SHEET_OPEN)
+                activeSharePayload = buildMasjidSharePayload(target, masjidJumuah, masjidIqamah)
             },
             onDismiss = masjidViewModel::closePrayerSheet,
             onShowRoute = { m -> masjidViewModel.requestRouteTo(m) },
@@ -458,6 +499,7 @@ fun AppMainScreen(
             leaveForMasjidPrepMinutes = state.leaveForMasjidPrepMinutes,
             masjidGeofenceDndEnabled = state.masjidGeofenceDndEnabled,
             tajwidEnabled = state.tajwidEnabled,
+            soundEffectsEnabled = state.soundEffectsEnabled,
             hasHomeMasjid = state.homeMasjid != null,
             isDownloadingAdhan = state.isDownloadingAdhan,
             cachedAdhanIds = state.cachedAdhanIds,
@@ -497,6 +539,7 @@ fun AppMainScreen(
             onSelectLeavePrepMinutes = masjidViewModel::setLeaveForMasjidPrepMinutes,
             onToggleMasjidGeofenceDnd = masjidViewModel::setMasjidGeofenceDndEnabled,
             onToggleTajwid = masjidViewModel::setTajwidEnabled,
+            onToggleSoundEffects = masjidViewModel::setSoundEffectsEnabled,
             onPreviewAdhan = masjidViewModel::downloadAndPreviewAdhan,
             onStopAdhan = masjidViewModel::stopAdhanPreview,
             onSendTestNotification = {
@@ -673,7 +716,57 @@ fun AppMainScreen(
 
     // Searchable Situational Sunnah Duas & Practical Wudu/Salah/Umrah Guides Sheet
     if (state.showDuasSheet) {
-        DuasAndGuidesSheet(onDismiss = masjidViewModel::closeDuasSheet)
+        DuasAndGuidesSheet(
+            initialCategory = state.duasInitialCategory,
+            onDismiss = masjidViewModel::closeDuasSheet
+        )
+    }
+
+    // Islamic Toolkit ("All Tools") Drawer Sheet
+    if (state.showMoreToolsSheet) {
+        val favMasjids = remember(state.masjids, state.favoriteMasjidIds) {
+            state.masjids.filter { state.favoriteMasjidIds.contains(it.id) }
+        }
+        MoreToolsSheet(
+            favoriteMasjids = favMasjids,
+            iqamahByMasjid = state.iqamahByMasjid,
+            solarHorizon = state.homeSolarHorizon,
+            isEverythingDownloaded = state.offlineLibraryStatus.isEverythingDownloaded,
+            onOpenQibla = masjidViewModel::openQiblaSheet,
+            onOpenAdhkar = masjidViewModel::openAdhkarSheet,
+            onOpenWorship = masjidViewModel::openWorshipSheet,
+            onOpenDuas = { masjidViewModel.openDuasSheet() },
+            onOpenTopicsSearch = { masjidViewModel.openTopicsSearchSheet() },
+            onOpenZakat = masjidViewModel::openZakatSheet,
+            onOpenHijri = masjidViewModel::openHijriDialog,
+            onOpenWidgetCustomizer = masjidViewModel::openWidgetSheet,
+            onOpenOffline = masjidViewModel::openOfflineSheet,
+            onOpenSettings = masjidViewModel::openSettingsSheet,
+            onSelectFavoriteMasjid = { masjid ->
+                masjidViewModel.selectMasjid(masjid, switchToMap = true)
+                masjidViewModel.selectTab(MainTab.MASJIDS)
+                masjidViewModel.openPrayerSheet(masjid)
+            },
+            onDismiss = masjidViewModel::closeMoreToolsSheet
+        )
+    }
+
+    // Global Unified Search & Life Topics Hub Sheet
+    if (state.showTopicsSearchSheet) {
+        TopicsAndSearchSheet(
+            initialQuery = state.topicsSearchInitialQuery,
+            selectedTranslation = state.quranTranslation,
+            onOpenSurahAyah = { surahNumber, ayahNumber ->
+                masjidViewModel.closeTopicsSearchSheet()
+                masjidViewModel.selectTab(MainTab.QURAN)
+                quranViewModel.openSurah(surahNumber, initialAyah = ayahNumber)
+            },
+            onOpenDuasCategory = { cat ->
+                masjidViewModel.closeTopicsSearchSheet()
+                masjidViewModel.openDuasSheet(cat)
+            },
+            onDismiss = masjidViewModel::closeTopicsSearchSheet
+        )
     }
 
     // Privacy Policy, Play Data Safety, OSM ODbL & OSS Attributions, and Disclaimers Sheet
@@ -711,20 +804,28 @@ fun AppMainScreen(
             onToggleTajwid = quranViewModel::toggleTajwidEnabled,
             onToggleArabicOnly = quranViewModel::toggleArabicOnlyMode,
             onDownloadSurahAudio = quranViewModel::downloadActiveSurahAudio,
-            onToggleBookmark = quranViewModel::toggleBookmark,
+            onToggleBookmark = { surah, verse ->
+                AppSoundEffects.play(context, SoundEffectType.BOOKMARK_SAVE)
+                quranViewModel.toggleBookmark(surah, verse)
+            },
             onCopyVerse = { surah, verse ->
                 copyQuranVerse(context, surah, verse, quranState.selectedTranslation)
             },
             onShareVerse = { surah, verse ->
-                shareQuranVerse(context, surah, verse, quranState.selectedTranslation)
+                AppSoundEffects.play(context, SoundEffectType.SHEET_OPEN)
+                activeSharePayload = buildQuranVerseSharePayload(surah, verse, quranState.selectedTranslation)
             },
             onOpenTafsir = { verse ->
+                AppSoundEffects.play(context, SoundEffectType.SHEET_OPEN)
                 quranViewModel.openTafsirForVerse(verse)
             },
             onWordTap = { verse, idx, surfaceWord ->
                 quranViewModel.inspectArabicWord(verse, idx, surfaceWord)
             },
-            onStop = quranViewModel::stopAudio
+            onStop = quranViewModel::stopAudio,
+            onCycleAyahRepeat = quranViewModel::cycleAyahRepeat,
+            onSetLoopRange = quranViewModel::setLoopRange,
+            onClearLoopRange = quranViewModel::clearLoopRange
         )
     }
 
@@ -761,8 +862,20 @@ fun AppMainScreen(
                 }
             },
             onCopyTafsir = { entry -> copyTafsirEntry(context, entry) },
-            onShareTafsir = { entry -> shareTafsirEntry(context, entry) },
+            onShareTafsir = { entry ->
+                AppSoundEffects.play(context, SoundEffectType.SHEET_OPEN)
+                activeSharePayload = buildTafsirSharePayload(entry)
+            },
             onDismiss = quranViewModel::dismissTafsirSheet
+        )
+    }
+
+    // Islamic Share Card Preview & Export Sheet (Artwork + Plain Text Option)
+    activeSharePayload?.let { payload ->
+        IslamicShareSheet(
+            payload = payload,
+            arabicFontOption = state.arabicFont,
+            onDismiss = { activeSharePayload = null }
         )
     }
 
@@ -798,15 +911,35 @@ fun AppMainScreen(
         }
         OnboardingStage.NONE -> Unit
     }
+    }
 }
 
-private fun shareMasjidDetails(
-    context: Context,
+private fun buildMasjidSharePayload(
     masjid: Masjid,
     jumuah: JumuahTimes,
     iqamah: Map<PrayerName, String>
-) {
-    val text = buildString {
+): ShareCardPayload {
+    val body = buildString {
+        if (jumuah.isConfigured) {
+            appendLine("Jumu'ah Khutbah: ${jumuah.summaryText()}")
+        }
+        val configuredIqamah = iqamah.entries.filter { it.value.isNotBlank() }
+        if (configuredIqamah.isNotEmpty()) {
+            appendLine("Iqamah Times:")
+            configuredIqamah.forEach { (prayer, time) ->
+                appendLine("${prayer.displayName}: $time")
+            }
+        }
+        if (!jumuah.isConfigured && configuredIqamah.isEmpty()) {
+            val next = masjid.prayerSchedule.nextPrayer
+            if (next != null) {
+                appendLine("Next Prayer: ${next.name.displayName} at ${next.formattedTime}")
+            }
+            append("Open in Masjid & Prayer Finder for Qibla and guided directions.")
+        }
+    }.trim()
+
+    val plain = buildString {
         appendLine(masjid.name)
         appendLine(masjid.address)
         appendLine("Map: https://www.openstreetmap.org/?mlat=${masjid.location.latitude}&mlon=${masjid.location.longitude}#map=17/${masjid.location.latitude}/${masjid.location.longitude}")
@@ -821,13 +954,16 @@ private fun shareMasjidDetails(
                 }
             }
         }
-    }
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, text.trim())
-    }
-    runCatching {
-        context.startActivity(Intent.createChooser(intent, "Share Masjid Details"))
-    }
+    }.trim()
+
+    return ShareCardPayload(
+        categoryBadge = "Masjid",
+        title = masjid.name,
+        secondaryHeading = masjid.address.ifBlank { null },
+        bodyText = body,
+        footerAttribution = "Shared from Masjid & Prayer Finder",
+        plainShareText = plain
+    )
 }
+
 

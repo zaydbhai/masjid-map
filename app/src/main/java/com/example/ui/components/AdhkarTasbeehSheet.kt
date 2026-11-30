@@ -46,12 +46,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.audio.AppSoundEffects
+import com.example.audio.SoundEffectType
 import com.example.domain.AdhkarCatalog
 import com.example.domain.AdhkarGroup
 import com.example.ui.theme.LocalReadingTypography
@@ -73,6 +76,7 @@ fun AdhkarTasbeehSheet(
     var activeSection by remember { mutableIntStateOf(0) } // 0 = Tasbeeh, 1 = Adhkar
     var selectedAdhkarGroup by remember { mutableStateOf(AdhkarGroup.MORNING) }
     val adhkarProgress = remember { mutableStateMapOf<String, Int>() }
+    val context = LocalContext.current
     val reading = LocalReadingTypography.current
     val haptic = LocalHapticFeedback.current
 
@@ -127,7 +131,10 @@ fun AdhkarTasbeehSheet(
                     AdhkarCatalog.tasbeehPresets.forEach { preset ->
                         FilterChip(
                             selected = preset.id == activePreset.id,
-                            onClick = { onSelectTasbeehPreset(preset.id, preset.defaultTarget) },
+                            onClick = {
+                                AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                                onSelectTasbeehPreset(preset.id, preset.defaultTarget)
+                            },
                             label = { Text(preset.transliteration) }
                         )
                     }
@@ -142,9 +149,13 @@ fun AdhkarTasbeehSheet(
                         .clip(RoundedCornerShape(24.dp))
                         .clickable {
                             val nextCount = tasbeehCount + 1
-                            val reachedTarget = tasbeehTarget > 0 && nextCount >= tasbeehTarget
+                            val reachedTarget = tasbeehTarget > 0 && nextCount == tasbeehTarget
                             haptic.performHapticFeedback(
                                 if (reachedTarget) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove
+                            )
+                            AppSoundEffects.play(
+                                context,
+                                if (reachedTarget) SoundEffectType.TASBEEH_MILESTONE else SoundEffectType.TASBEEH_TICK
                             )
                             onTasbeehStep(nextCount, tasbeehTarget, tasbeehLifetimeTotal + 1)
                         }
@@ -171,35 +182,40 @@ fun AdhkarTasbeehSheet(
                             textAlign = TextAlign.Center
                         )
 
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(116.dp)
+                        val ringProgress = if (tasbeehTarget > 0) {
+                            (tasbeehCount.toFloat() / tasbeehTarget.toFloat()).coerceIn(0f, 1f)
+                        } else {
+                            ((tasbeehCount % 33).toFloat() / 33f).coerceAtLeast(0.04f)
+                        }
+                        CircularPrayerCountdownRing(
+                            progress = ringProgress,
+                            accentColor = MaterialTheme.colorScheme.secondary,
+                            trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                            size = 132.dp
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(
-                                        text = tasbeehCount.toString(),
-                                        style = MaterialTheme.typography.displaySmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                    if (tasbeehTarget > 0) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(112.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                         Text(
-                                            text = "of $tasbeehTarget",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                            text = tasbeehCount.toString(),
+                                            style = MaterialTheme.typography.displaySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary
                                         )
+                                        if (tasbeehTarget > 0) {
+                                            Text(
+                                                text = "of $tasbeehTarget",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                            )
+                                        }
                                     }
                                 }
                             }
-                        }
-
-                        if (tasbeehTarget > 0) {
-                            LinearProgressIndicator(
-                                progress = { (tasbeehCount.toFloat() / tasbeehTarget).coerceIn(0f, 1f) },
-                                modifier = Modifier.fillMaxWidth(0.75f)
-                            )
                         }
 
                         Text(
@@ -220,14 +236,20 @@ fun AdhkarTasbeehSheet(
                         listOf(33 to "33", 99 to "99", 100 to "100", 0 to "∞").forEach { (tgt, label) ->
                             FilterChip(
                                 selected = tasbeehTarget == tgt,
-                                onClick = { onChangeTasbeehTarget(tgt) },
+                                onClick = {
+                                    AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                                    onChangeTasbeehTarget(tgt)
+                                },
                                 label = { Text(label) }
                             )
                         }
                     }
 
                     IconButton(
-                        onClick = onResetTasbeeh,
+                        onClick = {
+                            AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                            onResetTasbeeh()
+                        },
                         modifier = Modifier.testTag("tasbeeh_reset_button")
                     ) {
                         Icon(
@@ -247,7 +269,10 @@ fun AdhkarTasbeehSheet(
                     AdhkarGroup.entries.forEach { group ->
                         FilterChip(
                             selected = selectedAdhkarGroup == group,
-                            onClick = { selectedAdhkarGroup = group },
+                            onClick = {
+                                AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                                selectedAdhkarGroup = group
+                            },
                             label = { Text(group.displayName) }
                         )
                     }
@@ -272,9 +297,17 @@ fun AdhkarTasbeehSheet(
                                 .fillMaxWidth()
                                 .clickable {
                                     if (!isComplete) {
-                                        adhkarProgress[item.id] = doneCount + 1
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        val nextDone = doneCount + 1
+                                        adhkarProgress[item.id] = nextDone
+                                        haptic.performHapticFeedback(
+                                            if (nextDone >= item.targetCount) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove
+                                        )
+                                        AppSoundEffects.play(
+                                            context,
+                                            if (nextDone >= item.targetCount) SoundEffectType.TASBEEH_MILESTONE else SoundEffectType.TASBEEH_TICK
+                                        )
                                     } else {
+                                        AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
                                         adhkarProgress[item.id] = 0
                                     }
                                 }

@@ -71,8 +71,8 @@ object WalkthroughCatalog {
         OnboardingSlideData(
             kicker = "READ, LISTEN & REFLECT",
             title = "Qur'an, Tafsirs & 21 Hadith Books",
-            description = "Read Uthmani script with optional Tajwid highlights, tap any Arabic word for its root, explore 4 offline Tafsirs, and listen hands-free.",
-            highlights = listOf("9 Translations (EN & UR)", "4 Offline Tafsirs", "Full Recitations")
+            description = "Read Uthmani script with optional Tajwid highlights, tap any Arabic word for its root, explore 4 offline Tafsirs, and share verses as custom Islamic art cards.",
+            highlights = listOf("17 Qaris (AR/UR/EN)", "4 Offline Tafsirs", "Islamic Share Cards")
         ),
         OnboardingSlideData(
             kicker = "BUILT FOR ANYWHERE",
@@ -119,8 +119,8 @@ object WalkthroughCatalog {
         OnboardingSlideData(
             kicker = "HANDS-FREE AUDIO",
             title = "3-Language Recitation Player",
-            description = "Listen in Arabic, Urdu, or English with top Qaris inside a dedicated full-screen player featuring variable speed, auto-advance, and a sleep timer.",
-            highlights = listOf("Arabic · Urdu · English", "Listening Page", "Sleep Timer")
+            description = "Listen in Arabic, Urdu, or English with 17 renowned Qaris inside a dedicated full-screen player featuring variable speed, auto-advance, and a sleep timer.",
+            highlights = listOf("17 Reciters · AR/UR/EN", "Listening Page", "Sleep Timer")
         )
     )
 
@@ -297,7 +297,7 @@ object WalkthroughCatalog {
             id = "quran_reader_audio_bar",
             badge = "Recitation & Player",
             title = "3-Language Recitations & Listening Page",
-            description = "Choose Arabic, Urdu, or English audio and your Qari from the compact dropdowns. Tap Listen (or any verse's play icon) for the dedicated Listening Page.",
+            description = "Choose Arabic, Urdu, or English audio and any of 17 Qaris from the compact dropdowns. Tap Listen (or any verse's play icon) for the dedicated Listening Page.",
             scrollKey = "quran_reader"
         ),
         WalkthroughStep(

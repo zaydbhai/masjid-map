@@ -222,7 +222,7 @@ enum class QuranReciterOption(
     val shortLabel: String,
     val language: RecitationLanguage,
     val subtitle: String,
-    val islamicNetworkEdition: String,
+    val islamicNetworkEdition: String?,
     val preferredBitrate: Int,
     val everyAyahFolder: String
 ) {
@@ -231,10 +231,70 @@ enum class QuranReciterOption(
         displayName = "Mishary Rashid Alafasy",
         shortLabel = "Alafasy (AR)",
         language = RecitationLanguage.ARABIC,
-        subtitle = "Arabic · Melodic Hafs recitation",
+        subtitle = "Arabic · Melodic Hafs Murattal",
         islamicNetworkEdition = "ar.alafasy",
         preferredBitrate = 128,
         everyAyahFolder = "Alafasy_128kbps"
+    ),
+    ABDURRAHMAN_SUDAIS(
+        id = "ar.abdurrahmaansudais",
+        displayName = "Abdul Rahman Al-Sudais",
+        shortLabel = "Al-Sudais (AR)",
+        language = RecitationLanguage.ARABIC,
+        subtitle = "Arabic · Imam of Masjid al-Haram",
+        islamicNetworkEdition = "ar.abdurrahmaansudais",
+        preferredBitrate = 192,
+        everyAyahFolder = "Abdurrahmaan_As-Sudais_192kbps"
+    ),
+    SAUD_SHURAIM(
+        id = "ar.saoodshuraym",
+        displayName = "Saud Al-Shuraim",
+        shortLabel = "Al-Shuraim (AR)",
+        language = RecitationLanguage.ARABIC,
+        subtitle = "Arabic · Imam of Masjid al-Haram",
+        islamicNetworkEdition = "ar.saoodshuraym",
+        preferredBitrate = 64,
+        everyAyahFolder = "Saood_ash-Shuraym_128kbps"
+    ),
+    MAHER_MUAIQLY(
+        id = "ar.mahermuaiqly",
+        displayName = "Maher Al-Muaiqly",
+        shortLabel = "Al-Muaiqly (AR)",
+        language = RecitationLanguage.ARABIC,
+        subtitle = "Arabic · Warm Haramain recitation",
+        islamicNetworkEdition = "ar.mahermuaiqly",
+        preferredBitrate = 128,
+        everyAyahFolder = "MaherAlMuaiqly128kbps"
+    ),
+    YASSER_DOSARI(
+        id = "ar.yasserdosari",
+        displayName = "Yasser Al-Dosari",
+        shortLabel = "Al-Dosari (AR)",
+        language = RecitationLanguage.ARABIC,
+        subtitle = "Arabic · Soulful Makkah Haramain tone",
+        islamicNetworkEdition = null,
+        preferredBitrate = 128,
+        everyAyahFolder = "Yasser_Ad-Dussary_128kbps"
+    ),
+    MINSHAWI_MURATTAL(
+        id = "ar.minshawi",
+        displayName = "Mohamed Siddiq Al-Minshawi",
+        shortLabel = "Minshawi (AR)",
+        language = RecitationLanguage.ARABIC,
+        subtitle = "Arabic · Revered Egyptian Murattal",
+        islamicNetworkEdition = "ar.minshawi",
+        preferredBitrate = 128,
+        everyAyahFolder = "Minshawy_Murattal_128kbps"
+    ),
+    MINSHAWI_MUJAWWAD(
+        id = "ar.minshawimujawwad",
+        displayName = "Al-Minshawi (Mujawwad)",
+        shortLabel = "Minshawi Mujawwad",
+        language = RecitationLanguage.ARABIC,
+        subtitle = "Arabic · Emotional classic Mujawwad",
+        islamicNetworkEdition = null,
+        preferredBitrate = 192,
+        everyAyahFolder = "Minshawy_Mujawwad_192kbps"
     ),
     AL_HUSARY(
         id = "ar.husary",
@@ -246,15 +306,75 @@ enum class QuranReciterOption(
         preferredBitrate = 128,
         everyAyahFolder = "Husary_128kbps"
     ),
+    AL_HUSARY_MUJAWWAD(
+        id = "ar.husarymujawwad",
+        displayName = "Al-Husary (Mujawwad)",
+        shortLabel = "Husary Mujawwad",
+        language = RecitationLanguage.ARABIC,
+        subtitle = "Arabic · Expressive Tajwid Mujawwad",
+        islamicNetworkEdition = "ar.husarymujawwad",
+        preferredBitrate = 128,
+        everyAyahFolder = "Husary_Mujawwad_64kbps"
+    ),
     ABDUL_BASIT(
         id = "ar.abdulbasitmurattal",
-        displayName = "Abdul Basit 'Abd us-Samad",
+        displayName = "Abdul Basit · Murattal",
         shortLabel = "Abdul Basit (AR)",
         language = RecitationLanguage.ARABIC,
-        subtitle = "Arabic · Classic Murattal",
+        subtitle = "Arabic · Classic measured Murattal",
         islamicNetworkEdition = "ar.abdulbasitmurattal",
         preferredBitrate = 128,
         everyAyahFolder = "Abdul_Basit_Murattal_128kbps"
+    ),
+    ABDUL_BASIT_MUJAWWAD(
+        id = "ar.abdulsamad",
+        displayName = "Abdul Basit · Mujawwad",
+        shortLabel = "Basit Mujawwad",
+        language = RecitationLanguage.ARABIC,
+        subtitle = "Arabic · Iconic golden-era Mujawwad",
+        islamicNetworkEdition = "ar.abdulsamad",
+        preferredBitrate = 64,
+        everyAyahFolder = "Abdul_Basit_Mujawwad_128kbps"
+    ),
+    ABU_BAKR_SHATRI(
+        id = "ar.shaatree",
+        displayName = "Abu Bakr Al-Shatri",
+        shortLabel = "Al-Shatri (AR)",
+        language = RecitationLanguage.ARABIC,
+        subtitle = "Arabic · Crisp serene Hijazi style",
+        islamicNetworkEdition = "ar.shaatree",
+        preferredBitrate = 128,
+        everyAyahFolder = "Abu_Bakr_Ash-Shaatree_128kbps"
+    ),
+    ALI_HUDHAIFY(
+        id = "ar.hudhaify",
+        displayName = "Ali Al-Hudhaify",
+        shortLabel = "Al-Hudhaify (AR)",
+        language = RecitationLanguage.ARABIC,
+        subtitle = "Arabic · Imam of Masjid an-Nabawi",
+        islamicNetworkEdition = "ar.hudhaify",
+        preferredBitrate = 128,
+        everyAyahFolder = "Hudhaify_128kbps"
+    ),
+    AHMED_AJAMY(
+        id = "ar.ahmedajamy",
+        displayName = "Ahmed Al-Ajmi",
+        shortLabel = "Al-Ajmi (AR)",
+        language = RecitationLanguage.ARABIC,
+        subtitle = "Arabic · Rich melodic recitation",
+        islamicNetworkEdition = "ar.ahmedajamy",
+        preferredBitrate = 128,
+        everyAyahFolder = "Ahmed_ibn_Ali_al-Ajamy_128kbps_ketaballah.net"
+    ),
+    SAAD_GHAMDI(
+        id = "ar.ghamadi",
+        displayName = "Saad Al-Ghamdi",
+        shortLabel = "Al-Ghamdi (AR)",
+        language = RecitationLanguage.ARABIC,
+        subtitle = "Arabic · Gentle rhythmic Murattal",
+        islamicNetworkEdition = null,
+        preferredBitrate = 40,
+        everyAyahFolder = "Ghamadi_40kbps"
     ),
     URDU_SHAMSHAD_KHAN(
         id = "ur.khan",

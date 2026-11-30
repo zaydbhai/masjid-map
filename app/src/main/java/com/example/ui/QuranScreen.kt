@@ -3,12 +3,10 @@ package com.example.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -16,6 +14,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -66,9 +66,16 @@ import androidx.compose.material.icons.filled.Translate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material.icons.outlined.Bedtime
+import com.example.audio.AppSoundEffects
+import com.example.audio.SoundEffectType
 import com.example.domain.QuranTajwidEngine
 import com.example.domain.QuranWordToken
 import com.example.domain.TajwidPalette
+import com.example.sharing.ShareCardPayload
+import com.example.ui.components.IslamicAmbientBackground
+import com.example.ui.components.IslamicHeroBackdropOverlay
+import com.example.ui.components.LocalShareCardLauncher
+import com.example.ui.components.ShimmerSkeletonFeed
 import com.example.ui.components.TappableTajwidArabicText
 import com.example.ui.components.walkthroughTarget
 import androidx.compose.material3.CircularProgressIndicator
@@ -150,9 +157,11 @@ fun QuranScreen(
     val state by quranViewModel.uiState.collectAsStateWithLifecycle()
     val reading = LocalReadingTypography.current
     val context = LocalContext.current
+    val launchShareCard = LocalShareCardLauncher.current
     val borderColor = MaterialTheme.colorScheme.outlineVariant.copy(
-        alpha = if (reading.highContrastLargePrint) 0.9f else 0.55f
+        alpha = if (reading.highContrastLargePrint) 0.9f else 0.5f
     )
+    val cardSurface = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f)
     val bookmarkedKeys = remember(state.bookmarks) {
         state.bookmarks.map { it.chapter to it.verse }.toSet()
     }
@@ -161,10 +170,9 @@ fun QuranScreen(
         quranViewModel.closeSurah()
     }
 
+    IslamicAmbientBackground(modifier = modifier) {
     Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+        modifier = Modifier.fillMaxSize()
     ) {
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             val activeSurah = state.activeSurahContent
@@ -174,8 +182,8 @@ fun QuranScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -234,7 +242,7 @@ fun QuranScreen(
                                 }
                             },
                             singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(24.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .walkthroughTarget("quran_search_input")
@@ -254,7 +262,10 @@ fun QuranScreen(
                                 }
                                 SegmentedButton(
                                     selected = state.browseMode == mode,
-                                    onClick = { quranViewModel.setBrowseMode(mode) },
+                                    onClick = {
+                                        AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                                        quranViewModel.setBrowseMode(mode)
+                                    },
                                     shape = SegmentedButtonDefaults.itemShape(
                                         index = index,
                                         count = QuranBrowseMode.entries.size
@@ -270,10 +281,10 @@ fun QuranScreen(
                             }
                         }
 
-                        // Compact Bordered Status & Reciter Strip
+                        // Calm Bordered Status & Reciter Strip
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
                             border = BorderStroke(1.dp, borderColor),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -308,7 +319,10 @@ fun QuranScreen(
 
                                     FilterChip(
                                         selected = state.showOnlyOffline,
-                                        onClick = quranViewModel::toggleOfflineFilter,
+                                        onClick = {
+                                            AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                                            quranViewModel.toggleOfflineFilter()
+                                        },
                                         label = { Text("Offline") },
                                         modifier = Modifier.testTag("quran_offline_filter_chip")
                                     )
@@ -347,19 +361,11 @@ fun QuranScreen(
                     }
 
                     if (state.isLoadingSurah) {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                                Text(
-                                    text = "Loading & verifying Surah from GitHub…",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                        ShimmerSkeletonFeed(
+                            count = 4,
+                            cardHeight = 132.dp,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     } else if (state.errorMessage != null) {
                         Box(
                             modifier = Modifier
@@ -387,8 +393,8 @@ fun QuranScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .testTag("surah_list"),
-                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             if (state.verseSearchHits.isNotEmpty() || state.isSearchingVerses) {
                                 item(key = "verse_search_header") {
@@ -442,7 +448,7 @@ fun QuranScreen(
                                         item(key = "empty_bookmarks") {
                                             Surface(
                                                 shape = RoundedCornerShape(18.dp),
-                                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                                color = cardSurface,
                                                 border = BorderStroke(1.dp, borderColor),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -467,6 +473,7 @@ fun QuranScreen(
                                                     quranViewModel.openSurah(bookmark.chapter, initialAyah = bookmark.verse)
                                                 },
                                                 onRemove = {
+                                                    AppSoundEffects.play(context, SoundEffectType.BOOKMARK_SAVE)
                                                     val info = SurahCatalog.surahs.firstOrNull { it.number == bookmark.chapter }
                                                         ?: return@QuranBookmarkRow
                                                     quranViewModel.toggleBookmark(
@@ -496,7 +503,12 @@ fun QuranScreen(
                     onBack = quranViewModel::closeSurah,
                     onToggleArabicOnly = quranViewModel::toggleArabicOnlyMode,
                     onToggleTajwid = quranViewModel::toggleTajwidEnabled,
-                    onToggleBookmark = { verse -> quranViewModel.toggleBookmark(activeSurah.surah, verse) },
+                    onToggleWordByWord = quranViewModel::toggleWordByWordEnabled,
+                    onCycleAyahRepeat = quranViewModel::cycleAyahRepeat,
+                    onToggleBookmark = { verse ->
+                        AppSoundEffects.play(context, SoundEffectType.BOOKMARK_SAVE)
+                        quranViewModel.toggleBookmark(activeSurah.surah, verse)
+                    },
                     onAyahVisible = { ayahNum -> quranViewModel.markAyahRead(activeSurah.surah.number, ayahNum) },
                     onSelectTranslation = quranViewModel::selectTranslation,
                     onSelectLanguage = quranViewModel::selectRecitationLanguage,
@@ -510,38 +522,19 @@ fun QuranScreen(
                     onOpenSurah = { num -> quranViewModel.openSurah(num) },
                     onJumpToJuz = { juz -> quranViewModel.openSurah(juz.startSurah, initialAyah = juz.startAyah) },
                     onWordTap = { verse, idx, word -> quranViewModel.inspectArabicWord(verse, idx, word) },
-                    onOpenTafsir = { verse -> quranViewModel.openTafsirForVerse(verse) },
+                    onOpenTafsir = { verse ->
+                        AppSoundEffects.play(context, SoundEffectType.SHEET_OPEN)
+                        quranViewModel.openTafsirForVerse(verse)
+                    },
                     onCopyVerse = { verse -> copyQuranVerse(context, activeSurah.surah, verse, activeSurah.translation) },
-                    onShareVerse = { verse -> shareQuranVerse(context, activeSurah.surah, verse, activeSurah.translation) },
+                    onShareVerse = { verse ->
+                        launchShareCard(buildQuranVerseSharePayload(activeSurah.surah, verse, activeSurah.translation))
+                    },
                     activeWalkthroughStepId = activeWalkthroughStepId
                 )
             }
         }
-
-        // Persistent Mini-Player across both Surah Index & Surah Reader (tap opens Listening page)
-        if (state.playingSurah != null && state.playingAyah != null) {
-            RecitationMiniPlayer(
-                playingSurah = state.playingSurah!!,
-                playingAyah = state.playingAyah!!,
-                reciter = state.selectedReciter,
-                isPlaying = state.isPlayingAudio,
-                isBuffering = state.isBufferingAudio,
-                progressFraction = state.audioProgressFraction,
-                playbackSpeed = state.playbackSpeed,
-                autoAdvanceAyah = state.autoAdvanceAyah,
-                sleepTimerOption = state.sleepTimerOption,
-                sleepTimerRemainingSec = state.sleepTimerRemainingSec,
-                borderColor = borderColor,
-                onOpenPlayingSurah = quranViewModel::openListeningPage,
-                onPrevAyah = quranViewModel::playPreviousAyah,
-                onTogglePlayPause = quranViewModel::togglePlayPauseSurah,
-                onNextAyah = quranViewModel::playNextAyah,
-                onCycleSpeed = quranViewModel::cyclePlaybackSpeed,
-                onToggleAutoAdvance = quranViewModel::toggleAutoAdvance,
-                onSelectSleepTimer = quranViewModel::setSleepTimer,
-                onStop = quranViewModel::stopAudio
-            )
-        }
+    }
     }
 }
 
@@ -555,7 +548,7 @@ private fun JuzIndexRow(
     val startSurahName = SurahCatalog.surahs.getOrNull(juz.startSurah - 1)?.nameEnglish ?: "Surah ${juz.startSurah}"
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f),
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
@@ -567,7 +560,7 @@ private fun JuzIndexRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 16.dp),
+                .padding(horizontal = 18.dp, vertical = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -622,7 +615,7 @@ private fun QuranBookmarkRow(
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f),
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
@@ -704,7 +697,7 @@ private fun QuranSearchHitRow(
 ) {
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f),
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
@@ -768,7 +761,7 @@ private fun SurahIndexRow(
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f),
         border = BorderStroke(1.dp, borderColor),
         modifier = Modifier
             .fillMaxWidth()
@@ -780,7 +773,7 @@ private fun SurahIndexRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 16.dp),
+                .padding(horizontal = 18.dp, vertical = 18.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -849,7 +842,7 @@ private fun SurahIndexRow(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun SurahReaderView(
     content: SurahContent,
@@ -859,6 +852,8 @@ private fun SurahReaderView(
     onBack: () -> Unit,
     onToggleArabicOnly: () -> Unit,
     onToggleTajwid: () -> Unit,
+    onToggleWordByWord: () -> Unit,
+    onCycleAyahRepeat: () -> Unit,
     onToggleBookmark: (QuranVerse) -> Unit,
     onAyahVisible: (Int) -> Unit,
     onSelectTranslation: (QuranTranslationOption) -> Unit,
@@ -971,16 +966,17 @@ private fun SurahReaderView(
         }
     }
 
+    val cardSurface = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.94f)
     Column(modifier = Modifier.fillMaxSize()) {
         // Calm Architectural Reader Toolbar + Compact Dropdown Strip
         Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLowest
+            color = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.96f)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
@@ -1164,6 +1160,42 @@ private fun SurahReaderView(
                                 .walkthroughTarget("quran_tajwid_toggle")
                                 .testTag("quran_tajwid_toggle")
                         )
+
+                        FilterChip(
+                            selected = uiState.wordByWordEnabled,
+                            onClick = onToggleWordByWord,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Translate,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text("Word Meanings") },
+                            modifier = Modifier.testTag("quran_wbw_toggle")
+                        )
+
+                        FilterChip(
+                            selected = uiState.ayahRepeatTarget != 1,
+                            onClick = onCycleAyahRepeat,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.RepeatOne,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    when (uiState.ayahRepeatTarget) {
+                                        0 -> "Loop ∞"
+                                        1 -> "1× Ayah"
+                                        else -> "${uiState.ayahRepeatTarget}× Ayah"
+                                    }
+                                )
+                            },
+                            modifier = Modifier.testTag("quran_reader_repeat_chip")
+                        )
                     }
 
                     if (uiState.isDownloadingSurahAudio) {
@@ -1241,47 +1273,52 @@ private fun SurahReaderView(
                 .weight(1f)
                 .fillMaxWidth()
                 .testTag("quran_verses_list"),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Surah Header + Bismillah
+            // Ornamental Emerald Surah Header + Bismillah Banner
             item {
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, borderColor),
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(22.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = surah.nameArabic,
-                            fontFamily = reading.arabicFontFamily,
-                            fontSize = (reading.arabicFontSizeSp + 6f).sp,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Text(
-                            text = "${surah.nameEnglish} (${surah.nameMeaning}) · ${surah.revelationType}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Text(
-                            text = content.sourceLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        if (surah.number != 1 && surah.number != 9) {
-                            Spacer(modifier = Modifier.height(6.dp))
+                    Box {
+                        IslamicHeroBackdropOverlay(alpha = 0.26f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Text(
-                                text = "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ",
+                                text = surah.nameArabic,
                                 fontFamily = reading.arabicFontFamily,
-                                fontSize = reading.arabicFontSizeSp.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center
+                                fontSize = (reading.arabicFontSizeSp + 8f).sp,
+                                color = MaterialTheme.colorScheme.onPrimary
                             )
+                            Text(
+                                text = "${surah.nameEnglish} (${surah.nameMeaning}) · ${surah.revelationType}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.92f)
+                            )
+                            Text(
+                                text = content.sourceLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            )
+                            if (surah.number != 1 && surah.number != 9) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ",
+                                    fontFamily = reading.arabicFontFamily,
+                                    fontSize = reading.arabicFontSizeSp.sp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
                 }
@@ -1298,11 +1335,11 @@ private fun SurahReaderView(
                     val isThisBuffering = isCurrentTrack && uiState.isBufferingAudio
 
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(22.dp),
                         color = if (isCurrentTrack) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
                         } else {
-                            MaterialTheme.colorScheme.surfaceContainerLowest
+                            cardSurface
                         },
                         border = BorderStroke(
                             width = if (isCurrentTrack) 1.5.dp else 1.dp,
@@ -1317,8 +1354,8 @@ private fun SurahReaderView(
                             .testTag("mushaf_continuous_card")
                     ) {
                         Column(
-                            modifier = Modifier.padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            modifier = Modifier.padding(22.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1470,7 +1507,7 @@ private fun SurahReaderView(
                                 tajwidEnabled = uiState.tajwidEnabled,
                                 fontFamily = reading.arabicFontFamily,
                                 fontSize = reading.arabicFontSizeSp.sp,
-                                lineHeight = (reading.arabicFontSizeSp * 1.82f).sp,
+                                lineHeight = (reading.arabicFontSizeSp * 1.9f).sp,
                                 onSelectAyah = { ayahNum ->
                                     selectedMushafAyah = ayahNum
                                 },
@@ -1535,11 +1572,11 @@ private fun SurahReaderView(
                     val isThisBuffering = isCurrentTrack && uiState.isBufferingAudio
 
                     Surface(
-                        shape = RoundedCornerShape(20.dp),
+                        shape = RoundedCornerShape(22.dp),
                         color = if (isCurrentTrack) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
                         } else {
-                            MaterialTheme.colorScheme.surfaceContainerLowest
+                            cardSurface
                         },
                         border = BorderStroke(
                             width = if (isCurrentTrack) 1.5.dp else 1.dp,
@@ -1554,8 +1591,8 @@ private fun SurahReaderView(
                             .testTag("ayah_card_${verse.verse}")
                     ) {
                         Column(
-                            modifier = Modifier.padding(20.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            modifier = Modifier.padding(22.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1686,6 +1723,58 @@ private fun SurahReaderView(
                                     }
                             )
 
+                            if (uiState.wordByWordEnabled) {
+                                val tokens = remember(verse.arabicText) {
+                                    QuranTajwidEngine.tokenizeArabicWords(verse.arabicText)
+                                }
+                                val wbwPairs = uiState.activeWordByWordByAyah[verse.verse].orEmpty()
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        tokens.forEach { token ->
+                                            val analysis = QuranTajwidEngine.analyzeArabicWordOffline(
+                                                word = token.surfaceWord,
+                                                wordIndex = token.wordIndex,
+                                                apiGloss = wbwPairs.getOrNull(token.wordIndex)?.first
+                                                    ?.takeIf { it.isNotBlank() }
+                                            )
+                                            val gloss = analysis.contextualGloss ?: analysis.coreMeaning
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                                border = BorderStroke(1.dp, borderColor.copy(alpha = 0.5f)),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable { onWordTap(verse, token.wordIndex, token.surfaceWord) }
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                    horizontalAlignment = Alignment.CenterHorizontally
+                                                ) {
+                                                    Text(
+                                                        text = token.surfaceWord,
+                                                        fontFamily = reading.arabicFontFamily,
+                                                        fontSize = 16.sp,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = gloss,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontSize = 10.sp,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
                             if (!uiState.arabicOnlyMode) {
                                 if (content.translation.isRtl) {
                                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -1792,263 +1881,6 @@ private fun SurahReaderView(
 }
 
 @Composable
-private fun RecitationMiniPlayer(
-    playingSurah: Int,
-    playingAyah: Int,
-    reciter: QuranReciterOption,
-    isPlaying: Boolean,
-    isBuffering: Boolean,
-    progressFraction: Float,
-    playbackSpeed: Float,
-    autoAdvanceAyah: Boolean,
-    sleepTimerOption: SleepTimerOption,
-    sleepTimerRemainingSec: Int,
-    borderColor: Color,
-    onOpenPlayingSurah: () -> Unit,
-    onPrevAyah: () -> Unit,
-    onTogglePlayPause: () -> Unit,
-    onNextAyah: () -> Unit,
-    onCycleSpeed: () -> Unit,
-    onToggleAutoAdvance: () -> Unit,
-    onSelectSleepTimer: (SleepTimerOption) -> Unit,
-    onStop: () -> Unit
-) {
-    val surahName = SurahCatalog.byNumber(playingSurah).nameEnglish
-    var showTimerMenu by remember { mutableStateOf(false) }
-
-    Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("recitation_mini_player")
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(thickness = 1.dp, color = borderColor)
-            if (isBuffering) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            } else {
-                LinearProgressIndicator(
-                    progress = { progressFraction.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onOpenPlayingSurah)
-                        .padding(end = 6.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Text(
-                                text = reciter.language.badge,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                        Text(
-                            text = "$surahName $playingSurah:$playingAyah",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Text(
-                        text = reciter.displayName,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onCycleSpeed)
-                            .testTag("recitation_speed_button")
-                    ) {
-                        Text(
-                            text = "${playbackSpeed}x",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                        )
-                    }
-
-                    // Sleep Timer Menu Button
-                    Box {
-                        val timerActive = sleepTimerOption != SleepTimerOption.OFF
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (timerActive) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                Color.Transparent
-                            },
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { showTimerMenu = true }
-                                .testTag("sleep_timer_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (timerActive) Icons.Filled.Bedtime else Icons.Outlined.Bedtime,
-                                    contentDescription = "Sleep Timer",
-                                    tint = if (timerActive) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                if (timerActive) {
-                                    val badge = when {
-                                        sleepTimerOption == SleepTimerOption.END_OF_SURAH -> "End"
-                                        sleepTimerRemainingSec > 0 -> {
-                                            val m = sleepTimerRemainingSec / 60
-                                            val s = sleepTimerRemainingSec % 60
-                                            String.format(Locale.getDefault(), "%d:%02d", m, s)
-                                        }
-                                        else -> sleepTimerOption.shortBadge
-                                    }
-                                    Text(
-                                        text = badge,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                }
-                            }
-                        }
-
-                        DropdownMenu(
-                            expanded = showTimerMenu,
-                            onDismissRequest = { showTimerMenu = false }
-                        ) {
-                            SleepTimerOption.entries.forEach { option ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = option.label,
-                                            fontWeight = if (option == sleepTimerOption) FontWeight.Bold else FontWeight.Normal
-                                        )
-                                    },
-                                    onClick = {
-                                        showTimerMenu = false
-                                        onSelectSleepTimer(option)
-                                    },
-                                    modifier = Modifier.testTag("sleep_timer_${option.id}")
-                                )
-                            }
-                        }
-                    }
-
-                    IconButton(
-                        onClick = onToggleAutoAdvance,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .testTag("recitation_auto_advance_toggle")
-                    ) {
-                        Icon(
-                            imageVector = if (autoAdvanceAyah) Icons.Filled.Repeat else Icons.Filled.RepeatOne,
-                            contentDescription = if (autoAdvanceAyah) "Auto-advance to next Ayah" else "Repeat single Ayah",
-                            tint = if (autoAdvanceAyah) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = onPrevAyah,
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SkipPrevious,
-                            contentDescription = "Previous Ayah",
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(CircleShape)
-                            .clickable(onClick = onTogglePlayPause)
-                            .testTag("mini_player_play_pause")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (isBuffering) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.onPrimary
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                    contentDescription = if (isPlaying) "Pause" else "Play",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    IconButton(
-                        onClick = onNextAyah,
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.SkipNext,
-                            contentDescription = "Next Ayah",
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    IconButton(
-                        onClick = onStop,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .testTag("mini_player_stop")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Stop recitation",
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ReciterDropdownButton(
     selected: QuranReciterOption,
     cachedReciterIds: Set<String> = emptySet(),
@@ -2086,7 +1918,8 @@ private fun ReciterDropdownButton(
 
         DropdownMenu(
             expanded = expanded,
-            onDismissRequest = { expanded = false }
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 420.dp)
         ) {
             QuranReciterOption.entries.forEach { option ->
                 val hasOffline = cachedReciterIds.contains(option.id)
@@ -2505,21 +2338,19 @@ internal fun copyQuranVerse(
     ).show()
 }
 
-internal fun shareQuranVerse(
-    context: Context,
+internal fun buildQuranVerseSharePayload(
     surah: SurahInfo,
     verse: QuranVerse,
     translation: QuranTranslationOption
-) {
-    val body = formatQuranVerseText(surah, verse, translation)
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, body)
-    }
-    runCatching {
-        context.startActivity(Intent.createChooser(intent, "Share Ayah"))
-    }
-}
+): ShareCardPayload = ShareCardPayload(
+    categoryBadge = "Noble Qur'an",
+    title = "${surah.nameEnglish} (${verse.chapter}:${verse.verse})",
+    arabicText = verse.arabicText,
+    bodyText = "\"${verse.englishText}\"",
+    isBodyRtl = translation.isRtl,
+    footerAttribution = "${translation.displayName} · Surah ${surah.nameArabic}",
+    plainShareText = formatQuranVerseText(surah, verse, translation)
+)
 
 private fun formatTafsirText(entry: TafsirEntry): String {
     val surahName = SurahCatalog.byNumber(entry.chapter).nameEnglish
@@ -2541,13 +2372,14 @@ internal fun copyTafsirEntry(context: Context, entry: TafsirEntry) {
     ).show()
 }
 
-internal fun shareTafsirEntry(context: Context, entry: TafsirEntry) {
-    val body = formatTafsirText(entry)
-    val intent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, body)
-    }
-    runCatching {
-        context.startActivity(Intent.createChooser(intent, "Share Tafsir"))
-    }
+internal fun buildTafsirSharePayload(entry: TafsirEntry): ShareCardPayload {
+    val surah = SurahCatalog.byNumber(entry.chapter)
+    return ShareCardPayload(
+        categoryBadge = "Tafsir Reflection",
+        title = "${surah.nameEnglish} (${entry.chapter}:${entry.verse})",
+        bodyText = entry.commentary,
+        isBodyRtl = entry.edition.isArabicScript,
+        footerAttribution = entry.edition.displayName,
+        plainShareText = formatTafsirText(entry)
+    )
 }

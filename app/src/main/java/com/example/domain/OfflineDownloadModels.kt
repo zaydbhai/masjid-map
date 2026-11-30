@@ -138,8 +138,20 @@ object OfflineDownloadEstimator {
 
     fun estimatedFullMb(reciter: QuranReciterOption): Double = when (reciter) {
         QuranReciterOption.MISHARY_ALAFASY -> 420.0
+        QuranReciterOption.ABDURRAHMAN_SUDAIS -> 510.0
+        QuranReciterOption.SAUD_SHURAIM -> 390.0
+        QuranReciterOption.MAHER_MUAIQLY -> 430.0
+        QuranReciterOption.YASSER_DOSARI -> 440.0
+        QuranReciterOption.MINSHAWI_MURATTAL -> 450.0
+        QuranReciterOption.MINSHAWI_MUJAWWAD -> 620.0
         QuranReciterOption.AL_HUSARY -> 450.0
+        QuranReciterOption.AL_HUSARY_MUJAWWAD -> 320.0
         QuranReciterOption.ABDUL_BASIT -> 440.0
+        QuranReciterOption.ABDUL_BASIT_MUJAWWAD -> 480.0
+        QuranReciterOption.ABU_BAKR_SHATRI -> 430.0
+        QuranReciterOption.ALI_HUDHAIFY -> 430.0
+        QuranReciterOption.AHMED_AJAMY -> 440.0
+        QuranReciterOption.SAAD_GHAMDI -> 190.0
         QuranReciterOption.URDU_SHAMSHAD_KHAN -> 210.0
         QuranReciterOption.ENGLISH_IBRAHIM_WALK -> 520.0
     }

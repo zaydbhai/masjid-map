@@ -85,6 +85,12 @@ data class QuranUiState(
     val autoAdvanceAyah: Boolean = true,
     val sleepTimerOption: SleepTimerOption = SleepTimerOption.OFF,
     val sleepTimerRemainingSec: Int = 0,
+    val ayahRepeatTarget: Int = 1,
+    val currentAyahRepeatDone: Int = 0,
+    val loopRangeStartAyah: Int? = null,
+    val loopRangeEndAyah: Int? = null,
+    val wordByWordEnabled: Boolean = false,
+    val activeWordByWordByAyah: Map<Int, List<Pair<String, String?>>> = emptyMap(),
     val cachedAudioAyahsForActiveSurah: Int = 0,
     val cachedAudioSurahNumbers: Set<Int> = emptySet(),
     val cachedAudioReciterIds: Set<String> = emptySet(),
@@ -154,6 +160,10 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
                         autoAdvanceAyah = snap.autoAdvanceAyah,
                         sleepTimerOption = snap.sleepTimerOption,
                         sleepTimerRemainingSec = snap.sleepTimerRemainingSec,
+                        ayahRepeatTarget = snap.ayahRepeatTarget,
+                        currentAyahRepeatDone = snap.currentAyahRepeatDone,
+                        loopRangeStartAyah = snap.loopRangeStartAyah,
+                        loopRangeEndAyah = snap.loopRangeEndAyah,
                         cachedAudioAyahsForActiveSurah = cachedAudioCount,
                         audioErrorMessage = snap.errorMessage,
                         isListeningPageVisible = if (playingSurahNum == null) false else it.isListeningPageVisible,
@@ -226,6 +236,15 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { prefs.setTajwidEnabled(next) }
     }
 
+    fun toggleWordByWordEnabled() {
+        val next = !_uiState.value.wordByWordEnabled
+        _uiState.update { it.copy(wordByWordEnabled = next) }
+        val activeSurah = _uiState.value.activeSurahContent?.surah?.number
+        if (next && activeSurah != null) {
+            prefetchWordByWord(activeSurah)
+        }
+    }
+
     fun openListeningPage() {
         if (_uiState.value.playingSurah != null) {
             _uiState.update { it.copy(isListeningPageVisible = true) }
@@ -258,11 +277,20 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun prefetchWordByWord(surahNumber: Int) {
-        if (wbwCacheBySurah.containsKey(surahNumber)) return
+        val cached = wbwCacheBySurah[surahNumber]
+        if (cached != null) {
+            if (_uiState.value.activeSurahContent?.surah?.number == surahNumber) {
+                _uiState.update { it.copy(activeWordByWordByAyah = cached) }
+            }
+            return
+        }
         viewModelScope.launch {
             val wbw = repository.fetchWordByWordForChapter(surahNumber)
             if (wbw.isNotEmpty()) {
                 wbwCacheBySurah[surahNumber] = wbw
+                if (_uiState.value.activeSurahContent?.surah?.number == surahNumber) {
+                    _uiState.update { it.copy(activeWordByWordByAyah = wbw) }
+                }
             }
         }
     }
@@ -652,6 +680,18 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         playbackController.toggleAutoAdvance()
     }
 
+    fun cycleAyahRepeat() {
+        playbackController.cycleAyahRepeat()
+    }
+
+    fun setLoopRange(startAyah: Int?, endAyah: Int?) {
+        playbackController.setLoopRange(startAyah, endAyah)
+    }
+
+    fun clearLoopRange() {
+        playbackController.clearLoopRange()
+    }
+
     fun setSleepTimer(option: SleepTimerOption) {
         playbackController.setSleepTimer(option)
     }
@@ -844,6 +884,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         isLoadingSurah = false,
                         activeSurahContent = content,
+                        activeWordByWordByAyah = wbwCacheBySurah[surahNumber].orEmpty(),
                         cachedSurahNumbers = cached,
                         cachedAudioAyahsForActiveSurah = cachedAudioCount,
                         lastReadSurah = surahNumber,
