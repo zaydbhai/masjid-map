@@ -4,12 +4,14 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
 import android.graphics.Paint
-import android.graphics.Rect
+import android.graphics.Path
+import android.graphics.RadialGradient
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
 import android.text.Layout
@@ -21,6 +23,8 @@ import com.example.R
 import com.example.domain.ArabicFontOption
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.cos
+import kotlin.math.sin
 
 enum class ShareCardStyle(val label: String) {
     PARCHMENT("Ivory Parchment"),
@@ -39,8 +43,8 @@ data class ShareCardPayload(
 )
 
 /**
- * Renders high-resolution Islamic share cards (1080×1350 PNG) compositing bundled Islamic
- * geometric/architectural artwork with a calm translucent center scrim so text stays crystal-clear.
+ * Renders high-resolution Islamic share cards (1080×1350 PNG) using crisp procedural geometric
+ * Khatam lattice, double-ruled illumination borders, and corner Rub el Hizb medallions.
  */
 object IslamicShareCardGenerator {
 
@@ -55,39 +59,54 @@ object IslamicShareCardGenerator {
     ): Bitmap {
         val bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-
-        // 1. Background Islamic artwork scaled center-crop
-        val bgRes = when (style) {
-            ShareCardStyle.PARCHMENT -> R.drawable.img_islamic_share_card
-            ShareCardStyle.EMERALD -> R.drawable.img_islamic_hero_arch
-        }
-        val bgBmp = runCatching {
-            BitmapFactory.decodeResource(context.resources, bgRes)
-        }.getOrNull()
-
-        if (bgBmp != null) {
-            drawCenterCropBitmap(canvas, bgBmp, WIDTH, HEIGHT)
-            bgBmp.recycle()
-        } else {
-            canvas.drawColor(
-                if (style == ShareCardStyle.PARCHMENT) Color.parseColor("#FAF7F0") else Color.parseColor("#0B5B43")
-            )
-        }
-
-        // 2. Calm translucent inner reading card so background art frames the card without interfering
         val isDark = style == ShareCardStyle.EMERALD
+
+        // 1. Crisp geometric illumination backdrop (zero raster JPEG noise)
+        drawGeometricIlluminationBackground(canvas, isDark)
+
+        // 2. Calm inner reading card with subtle gold double-frame
         val scrimRect = RectF(76f, 118f, WIDTH - 76f, HEIGHT - 118f)
         val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (isDark) Color.argb(198, 7, 64, 47) else Color.argb(214, 252, 249, 243)
+            color = if (isDark) Color.argb(226, 6, 52, 38) else Color.argb(238, 252, 249, 242)
         }
-        canvas.drawRoundRect(scrimRect, 42f, 42f, scrimPaint)
+        canvas.drawRoundRect(scrimRect, 38f, 38f, scrimPaint)
 
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             this.style = Paint.Style.STROKE
             strokeWidth = 2.5f
-            color = if (isDark) Color.argb(110, 212, 175, 92) else Color.argb(115, 156, 109, 26)
+            color = if (isDark) Color.argb(145, 227, 190, 102) else Color.argb(130, 156, 109, 26)
         }
-        canvas.drawRoundRect(scrimRect, 42f, 42f, borderPaint)
+        canvas.drawRoundRect(scrimRect, 38f, 38f, borderPaint)
+
+        val innerTrimRect = RectF(
+            scrimRect.left + 12f,
+            scrimRect.top + 12f,
+            scrimRect.right - 12f,
+            scrimRect.bottom - 12f
+        )
+        val innerTrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.STROKE
+            strokeWidth = 1.2f
+            color = if (isDark) Color.argb(72, 227, 190, 102) else Color.argb(70, 156, 109, 26)
+        }
+        canvas.drawRoundRect(innerTrimRect, 30f, 30f, innerTrimPaint)
+
+        // Corner Rub el Hizb medallions on the card frame
+        val medallionColor = if (isDark) Color.argb(145, 227, 190, 102) else Color.argb(135, 156, 109, 26)
+        val cornerOffsets = listOf(
+            scrimRect.left + 36f to scrimRect.top + 36f,
+            scrimRect.right - 36f to scrimRect.top + 36f,
+            scrimRect.left + 36f to scrimRect.bottom - 36f,
+            scrimRect.right - 36f to scrimRect.bottom - 36f
+        )
+        val medallionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.style = Paint.Style.STROKE
+            strokeWidth = 1.8f
+            color = medallionColor
+        }
+        cornerOffsets.forEach { (cx, cy) ->
+            canvas.drawPath(buildEightPointStarPath(cx, cy, 15f, 7.5f), medallionPaint)
+        }
 
         val primaryTextColor = if (isDark) Color.WHITE else Color.parseColor("#121C18")
         val mutedTextColor = if (isDark) Color.parseColor("#D6EDE3") else Color.parseColor("#3E4C46")
@@ -183,14 +202,18 @@ object IslamicShareCardGenerator {
             cursorY += arabicLayout.height + 24f
         }
 
-        // Ornamental divider
+        // Ornamental geometric divider
         val divPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = goldColor.let { Color.argb(145, Color.red(it), Color.green(it), Color.blue(it)) }
+            color = goldColor.let { Color.argb(150, Color.red(it), Color.green(it), Color.blue(it)) }
             strokeWidth = 2f
         }
-        val divHalf = 110f
-        canvas.drawLine(WIDTH / 2f - divHalf, cursorY, WIDTH / 2f + divHalf, cursorY, divPaint)
-        canvas.drawCircle(WIDTH / 2f, cursorY, 5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = goldColor })
+        val divHalf = 115f
+        canvas.drawLine(WIDTH / 2f - divHalf, cursorY, WIDTH / 2f - 14f, cursorY, divPaint)
+        canvas.drawLine(WIDTH / 2f + 14f, cursorY, WIDTH / 2f + divHalf, cursorY, divPaint)
+        canvas.drawPath(
+            buildEightPointStarPath(WIDTH / 2f, cursorY, 8f, 4f),
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = goldColor }
+        )
         cursorY += 28f
 
         // 6. Optional secondary heading (e.g., narrator)
@@ -273,6 +296,89 @@ object IslamicShareCardGenerator {
         return bitmap
     }
 
+    private fun drawGeometricIlluminationBackground(canvas: Canvas, isDark: Boolean) {
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                0f,
+                0f,
+                WIDTH.toFloat(),
+                HEIGHT.toFloat(),
+                if (isDark) Color.parseColor("#0D6248") else Color.parseColor("#FAF6EC"),
+                if (isDark) Color.parseColor("#04291E") else Color.parseColor("#EDE3CE"),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), bgPaint)
+
+        // Subtle radial glow behind center card
+        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                WIDTH / 2f,
+                HEIGHT * 0.42f,
+                WIDTH * 0.65f,
+                if (isDark) Color.argb(65, 22, 138, 102) else Color.argb(90, 255, 252, 245),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), glowPaint)
+
+        // Crisp tiled Khatam 8-point geometric lattice
+        val latticePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.6f
+            color = if (isDark) Color.argb(46, 227, 190, 102) else Color.argb(42, 156, 109, 26)
+        }
+        val cell = 135f
+        var y = 0f
+        while (y <= HEIGHT + cell) {
+            var x = 0f
+            while (x <= WIDTH + cell) {
+                canvas.drawPath(buildEightPointStarPath(x, y, 44f, 19f), latticePaint)
+                canvas.drawCircle(x, y, 8f, latticePaint)
+                x += cell
+            }
+            y += cell
+        }
+
+        // Outer architectural frame border
+        val outerBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            color = if (isDark) Color.argb(120, 227, 190, 102) else Color.argb(110, 156, 109, 26)
+        }
+        canvas.drawRoundRect(RectF(34f, 34f, WIDTH - 34f, HEIGHT - 34f), 48f, 48f, outerBorder)
+
+        // Top arch crest motif above the reading card
+        val crestPath = Path().apply {
+            moveTo(WIDTH / 2f - 120f, 118f)
+            cubicTo(WIDTH / 2f - 70f, 68f, WIDTH / 2f - 26f, 64f, WIDTH / 2f, 52f)
+            cubicTo(WIDTH / 2f + 26f, 64f, WIDTH / 2f + 70f, 68f, WIDTH / 2f + 120f, 118f)
+        }
+        canvas.drawPath(crestPath, outerBorder)
+        canvas.drawPath(
+            buildEightPointStarPath(WIDTH / 2f, 84f, 13f, 6f),
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (isDark) Color.argb(175, 227, 190, 102) else Color.argb(165, 156, 109, 26)
+            }
+        )
+    }
+
+    private fun buildEightPointStarPath(cx: Float, cy: Float, outerR: Float, innerR: Float): Path {
+        val path = Path()
+        val points = 16
+        val step = (Math.PI * 2.0 / points)
+        for (i in 0 until points) {
+            val r = if (i % 2 == 0) outerR else innerR
+            val angle = i * step - Math.PI / 2.0
+            val x = cx + (r * cos(angle)).toFloat()
+            val y = cy + (r * sin(angle)).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        return path
+    }
+
     fun exportAndShareImage(
         context: Context,
         payload: ShareCardPayload,
@@ -280,7 +386,6 @@ object IslamicShareCardGenerator {
         arabicFontOption: ArabicFontOption
     ) {
         val dir = File(context.cacheDir, "shared_cards").apply { mkdirs() }
-        // Prune old share cards (> 1 hour)
         val cutoff = System.currentTimeMillis() - 3_600_000L
         dir.listFiles()?.forEach { file ->
             if (file.lastModified() < cutoff) file.delete()
@@ -328,21 +433,5 @@ object IslamicShareCardGenerator {
         canvas.translate(x, y)
         layout.draw(canvas)
         canvas.restore()
-    }
-
-    private fun drawCenterCropBitmap(canvas: Canvas, src: Bitmap, dstW: Int, dstH: Int) {
-        val srcRatio = src.width.toFloat() / src.height.toFloat().coerceAtLeast(1f)
-        val dstRatio = dstW.toFloat() / dstH.toFloat()
-        val srcRect = if (srcRatio > dstRatio) {
-            val cropW = (src.height * dstRatio).toInt().coerceAtMost(src.width)
-            val left = (src.width - cropW) / 2
-            Rect(left, 0, left + cropW, src.height)
-        } else {
-            val cropH = (src.width / dstRatio).toInt().coerceAtMost(src.height)
-            val top = (src.height - cropH) / 2
-            Rect(0, top, src.width, top + cropH)
-        }
-        val dstRect = Rect(0, 0, dstW, dstH)
-        canvas.drawBitmap(src, srcRect, dstRect, Paint(Paint.FILTER_BITMAP_FLAG))
     }
 }

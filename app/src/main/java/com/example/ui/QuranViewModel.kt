@@ -24,6 +24,7 @@ import com.example.domain.SurahCatalog
 import com.example.domain.SurahContent
 import com.example.domain.SurahInfo
 import com.example.domain.TafsirEntry
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class QuranBrowseMode(val label: String) {
     SURAHS("Surahs"),
@@ -119,16 +121,19 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     private val wbwCacheBySurah = mutableMapOf<Int, Map<Int, List<Pair<String, String?>>>>()
     private val tafsirCacheByKey = mutableMapOf<Pair<String, Int>, Map<Int, String>>()
 
-    private val _uiState = MutableStateFlow(
-        QuranUiState(
-            cachedSurahNumbers = repository.getCachedSurahNumbers(
-                QuranTranslationOption.SAHIH_INTERNATIONAL.editionId
-            )
-        )
-    )
+    private var lastAudioCacheProbeKey: Pair<String, Int>? = null
+
+    private val _uiState = MutableStateFlow(QuranUiState())
     val uiState: StateFlow<QuranUiState> = _uiState.asStateFlow()
 
     init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val initialCached = repository.getCachedSurahNumbers(
+                QuranTranslationOption.SAHIH_INTERNATIONAL.editionId
+            )
+            _uiState.update { it.copy(cachedSurahNumbers = initialCached) }
+        }
+
         viewModelScope.launch {
             extrasRepo.quranBookmarks.collect { saved ->
                 _uiState.update { it.copy(bookmarks = saved) }
@@ -140,13 +145,6 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
                 val activeSurah = _uiState.value.activeSurahContent?.surah
                 val playingSurahNum = snap.playingSurah
                 val cachedTargetSurah = playingSurahNum?.let { SurahCatalog.byNumber(it) } ?: activeSurah
-                val cachedAudioCount = if (cachedTargetSurah != null) {
-                    audioPlayer.getCachedAyahCount(_uiState.value.selectedReciter, cachedTargetSurah.number, cachedTargetSurah.ayahCount)
-                } else {
-                    _uiState.value.cachedAudioAyahsForActiveSurah
-                }
-                val needsListeningLoad = playingSurahNum != null &&
-                    _uiState.value.listeningSurahContent?.surah?.number != playingSurahNum
                 _uiState.update {
                     it.copy(
                         playingSurah = snap.playingSurah,
@@ -164,13 +162,29 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
                         currentAyahRepeatDone = snap.currentAyahRepeatDone,
                         loopRangeStartAyah = snap.loopRangeStartAyah,
                         loopRangeEndAyah = snap.loopRangeEndAyah,
-                        cachedAudioAyahsForActiveSurah = cachedAudioCount,
                         audioErrorMessage = snap.errorMessage,
                         isListeningPageVisible = if (playingSurahNum == null) false else it.isListeningPageVisible,
                         listeningSurahContent = if (playingSurahNum == null) null else it.listeningSurahContent
                     )
                 }
-                if (needsListeningLoad && playingSurahNum != null) {
+                if (cachedTargetSurah != null) {
+                    val probeKey = _uiState.value.selectedReciter.id to cachedTargetSurah.number
+                    if (lastAudioCacheProbeKey != probeKey) {
+                        lastAudioCacheProbeKey = probeKey
+                        val reciterForProbe = _uiState.value.selectedReciter
+                        launch(Dispatchers.IO) {
+                            val count = audioPlayer.getCachedAyahCount(
+                                reciterForProbe,
+                                cachedTargetSurah.number,
+                                cachedTargetSurah.ayahCount
+                            )
+                            _uiState.update { it.copy(cachedAudioAyahsForActiveSurah = count) }
+                        }
+                    }
+                }
+                if (playingSurahNum != null &&
+                    _uiState.value.listeningSurahContent?.surah?.number != playingSurahNum
+                ) {
                     ensureListeningContentLoaded(playingSurahNum, _uiState.value.selectedTranslation)
                 }
             }
@@ -180,31 +194,37 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             prefs.settingsFlow.collect { settings ->
                 val prev = _uiState.value.selectedTranslation
                 val prevTafsir = _uiState.value.selectedTafsir
-                val cached = repository.getCachedSurahNumbers(settings.quranTranslation.editionId)
-                val cachedTafsir = repository.getCachedTafsirSurahNumbers(settings.selectedTafsir)
                 val activeSurah = _uiState.value.activeSurahContent?.surah
-                val cachedAudioCount = if (activeSurah != null) {
-                    audioPlayer.getCachedAyahCount(settings.quranReciter, activeSurah.number, activeSurah.ayahCount)
-                } else {
-                    0
-                }
                 playbackController.setReciter(settings.quranReciter)
+                val cacheStats = withContext(Dispatchers.IO) {
+                    val cached = repository.getCachedSurahNumbers(settings.quranTranslation.editionId)
+                    val cachedTafsir = repository.getCachedTafsirSurahNumbers(settings.selectedTafsir)
+                    val cachedAudioCount = if (activeSurah != null) {
+                        audioPlayer.getCachedAyahCount(settings.quranReciter, activeSurah.number, activeSurah.ayahCount)
+                    } else {
+                        0
+                    }
+                    val fullAudioSurahs = audioPlayer.getFullAudioCachedSurahNumbers(settings.quranReciter)
+                    val cachedReciterIds = audioPlayer.getCachedReciterIds()
+                    val cacheBytes = audioPlayer.getCacheSizeBytes()
+                    CacheStatsBundle(cached, cachedTafsir, cachedAudioCount, fullAudioSurahs, cachedReciterIds, cacheBytes)
+                }
                 _uiState.update {
                     it.copy(
                         selectedTranslation = settings.quranTranslation,
                         selectedReciter = settings.quranReciter,
                         selectedTafsir = settings.selectedTafsir,
-                        cachedSurahNumbers = cached,
-                        cachedTafsirSurahNumbers = cachedTafsir,
-                        cachedAudioAyahsForActiveSurah = cachedAudioCount,
-                        cachedAudioSurahNumbers = audioPlayer.getFullAudioCachedSurahNumbers(settings.quranReciter),
-                        cachedAudioReciterIds = audioPlayer.getCachedReciterIds(),
-                        audioCacheBytes = audioPlayer.getCacheSizeBytes(),
+                        cachedSurahNumbers = cacheStats.cachedSurahs,
+                        cachedTafsirSurahNumbers = cacheStats.cachedTafsir,
+                        cachedAudioAyahsForActiveSurah = cacheStats.cachedAudioCount,
+                        cachedAudioSurahNumbers = cacheStats.fullAudioSurahs,
+                        cachedAudioReciterIds = cacheStats.cachedReciterIds,
+                        audioCacheBytes = cacheStats.cacheBytes,
                         arabicOnlyMode = settings.arabicOnlyQuran,
                         tajwidEnabled = settings.tajwidEnabled,
                         lastReadSurah = settings.lastReadSurah,
                         lastReadAyah = settings.lastReadAyah,
-                        surahs = filterSurahs(it.searchQuery, it.showOnlyOffline, cached)
+                        surahs = filterSurahs(it.searchQuery, it.showOnlyOffline, cacheStats.cachedSurahs)
                     )
                 }
                 if (prev != settings.quranTranslation && activeSurah != null) {
@@ -221,6 +241,15 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
+
+    private data class CacheStatsBundle(
+        val cachedSurahs: Set<Int>,
+        val cachedTafsir: Set<Int>,
+        val cachedAudioCount: Int,
+        val fullAudioSurahs: Set<Int>,
+        val cachedReciterIds: Set<String>,
+        val cacheBytes: Long
+    )
 
     fun setBrowseMode(mode: QuranBrowseMode) {
         _uiState.update { it.copy(browseMode = mode) }

@@ -14,6 +14,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="androidx.car.app.MAP_TEMPLATES" />
 
     <!-- Mark GPS/compass/touchscreen hardware optional so tablets, Chromebooks, and desktop Android containers can install cleanly -->
     <uses-feature android:name="android.hardware.location" android:required="false" />
@@ -117,6 +118,37 @@
             android:name=".offline.OfflineDownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- Android Auto Media Browser & Car App POI Integration -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="androidx.car.app.minCarApiLevel"
+            android:value="1" />
+        <meta-data
+            android:name="androidx.car.app.TintableAttributionIcon"
+            android:resource="@drawable/ic_prayer_notification" />
+
+        <service
+            android:name=".car.QuranCarMediaService"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback"
+            android:label="@string/car_media_label">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".car.MasjidCarAppService"
+            android:exported="true"
+            android:label="@string/car_app_label">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService" />
+                <category android:name="androidx.car.app.category.POI" />
+            </intent-filter>
+        </service>
 
         <provider
             android:name="androidx.core.content.FileProvider"

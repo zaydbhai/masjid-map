@@ -33,6 +33,7 @@ import com.example.domain.HadithEntry
 import com.example.domain.HijriDate
 import com.example.domain.HomeMasjidSnapshot
 import com.example.domain.IslamicCalendar
+import com.example.domain.JumuahSunnahItem
 import com.example.domain.JumuahTimes
 import com.example.domain.LatLngPoint
 import com.example.domain.LeaveCountdownInfo
@@ -68,6 +69,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class ViewMode {
     MAP,
@@ -205,7 +207,8 @@ data class MasjidMapUiState(
     val hasCompletedMasjidsOnboarding: Boolean = false,
     val hasCompletedQuranOnboarding: Boolean = false,
     val hasCompletedHadithOnboarding: Boolean = false,
-    val soundEffectsEnabled: Boolean = true
+    val soundEffectsEnabled: Boolean = true,
+    val autoJumuahModeEnabled: Boolean = true
 )
 
 class MasjidMapViewModel(application: Application) : AndroidViewModel(application) {
@@ -235,18 +238,16 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
     private val _uiState = MutableStateFlow(
         MasjidMapUiState(
             isOnline = networkMonitor.isCurrentlyOnline(),
-            hasLocationPermission = locationProvider.hasLocationPermission(),
-            cachedAdhanIds = PrayerAlertSound.entries
-                .filter { it.isAdhanAudio && AdhanAudioPlayer.isCached(appContext, it) }
-                .map { it.id }
-                .toSet()
+            hasLocationPermission = locationProvider.hasLocationPermission()
         )
     )
     val uiState: StateFlow<MasjidMapUiState> = _uiState.asStateFlow()
 
     init {
-        OfflineMapTileCache.ensureOsmdroidConfigured(appContext)
-        PrayerAlarmScheduler.ensureChannelsCreated(appContext)
+        viewModelScope.launch(Dispatchers.IO) {
+            OfflineMapTileCache.ensureOsmdroidConfigured(appContext)
+            PrayerAlarmScheduler.ensureChannelsCreated(appContext)
+        }
         AppSoundEffects.attachPlaybackGuard {
             QuranPlaybackController.getInstance(appContext).snapshot.value.isPlaying
         }
@@ -359,37 +360,39 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
 
                 val methodChanged = current.calculationMethod != settings.calculationMethod ||
                     current.asrMadhab != settings.asrMadhab
-                val updatedMasjids = when {
-                    savedLoc != null && current.masjids.isEmpty() -> {
-                        repository.loadOfflineMasjidsNow(
-                            center = savedLoc,
-                            referenceForDistance = savedLoc,
-                            method = settings.calculationMethod,
-                            madhab = settings.asrMadhab
-                        )
+                val (updatedMasjids, updatedRoadMetrics) = withContext(Dispatchers.IO) {
+                    val mList = when {
+                        savedLoc != null && current.masjids.isEmpty() -> {
+                            repository.loadOfflineMasjidsNow(
+                                center = savedLoc,
+                                referenceForDistance = savedLoc,
+                                method = settings.calculationMethod,
+                                madhab = settings.asrMadhab
+                            )
+                        }
+                        methodChanged && current.masjids.isNotEmpty() -> {
+                            repository.refreshPrayerSchedules(
+                                current.masjids,
+                                settings.calculationMethod,
+                                settings.asrMadhab
+                            )
+                        }
+                        else -> current.masjids
                     }
-                    methodChanged && current.masjids.isNotEmpty() -> {
-                        repository.refreshPrayerSchedules(
-                            current.masjids,
-                            settings.calculationMethod,
-                            settings.asrMadhab
+                    val metrics = if (
+                        savedLoc != null &&
+                        current.roadMetricsByMasjidId.isEmpty() &&
+                        mList.isNotEmpty()
+                    ) {
+                        repository.loadOfflineRoadMetricsNow(
+                            origin = savedLoc,
+                            masjids = mList,
+                            travelMode = settings.travelMode
                         )
+                    } else {
+                        current.roadMetricsByMasjidId
                     }
-                    else -> current.masjids
-                }
-
-                val updatedRoadMetrics = if (
-                    savedLoc != null &&
-                    current.roadMetricsByMasjidId.isEmpty() &&
-                    updatedMasjids.isNotEmpty()
-                ) {
-                    repository.loadOfflineRoadMetricsNow(
-                        origin = savedLoc,
-                        masjids = updatedMasjids,
-                        travelMode = settings.travelMode
-                    )
-                } else {
-                    current.roadMetricsByMasjidId
+                    mList to metrics
                 }
 
                 val updatedSelected = current.selectedMasjid?.let { sel ->
@@ -504,6 +507,7 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
                         hasCompletedQuranOnboarding = settings.hasCompletedQuranOnboarding,
                         hasCompletedHadithOnboarding = settings.hasCompletedHadithOnboarding,
                         soundEffectsEnabled = settings.soundEffectsEnabled,
+                        autoJumuahModeEnabled = settings.autoJumuahModeEnabled,
                         leaveForMasjidInfo = computeLeaveInfoForState(
                             it.copy(
                                 userLocation = effectiveUserLoc,
@@ -530,63 +534,19 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
 
-        // Live 1-second ticker for accurate countdown on Home tab & night windows (100% offline math)
+        // Live 1-second ticker ONLY while viewing Today on the Home tab (eliminates root recomposition churn on Map/Quran/Hadith)
         viewModelScope.launch {
+            var lastMinuteBucket = -1L
             while (true) {
                 val state = _uiState.value
-                val ref = state.userLocation ?: state.mapCenter ?: LatLngPoint(21.4225, 39.8262)
                 val now = System.currentTimeMillis()
-                val offsetDays = state.selectedHomeDateOffsetDays
-                val targetDayMillis = now + offsetDays * 86_400_000L
-                val schedule = PrayerTimeCalculator.calculateSchedule(
-                    latitude = ref.latitude,
-                    longitude = ref.longitude,
-                    nowMillis = targetDayMillis,
-                    method = state.calculationMethod,
-                    madhab = state.asrMadhab
-                )
-                val solarHorizon = PrayerTimeCalculator.calculateSolarHorizonState(
-                    latitude = ref.latitude,
-                    longitude = ref.longitude,
-                    dayMillis = targetDayMillis,
-                    nowMillis = now,
-                    isSelectedDayToday = offsetDays == 0,
-                    method = state.calculationMethod,
-                    madhab = state.asrMadhab
-                )
-                val windows = PrayerTimeCalculator.calculateNightWorshipWindows(
-                    latitude = ref.latitude,
-                    longitude = ref.longitude,
-                    nowMillis = now,
-                    method = state.calculationMethod,
-                    madhab = state.asrMadhab
-                )
-                val todayScheduleForLeave = if (offsetDays == 0) {
-                    schedule
-                } else {
-                    PrayerTimeCalculator.calculateSchedule(
-                        latitude = ref.latitude,
-                        longitude = ref.longitude,
-                        nowMillis = now,
-                        method = state.calculationMethod,
-                        madhab = state.asrMadhab
-                    )
+                val minuteBucket = now / 60_000L
+                val isLiveHomeVisible = state.currentTab == MainTab.HOME && state.selectedHomeDateOffsetDays == 0
+                if (isLiveHomeVisible || minuteBucket != lastMinuteBucket) {
+                    lastMinuteBucket = minuteBucket
+                    emitRefreshedHomeClock(state, now)
                 }
-                val leaveInfo = computeLeaveInfoForState(
-                    state.copy(homePrayerSchedule = todayScheduleForLeave),
-                    nowMillis = now
-                )
-                _uiState.update {
-                    it.copy(
-                        homePrayerSchedule = schedule,
-                        homeSolarHorizon = solarHorizon,
-                        homeSelectedDateLabel = formatHomeDateLabel(offsetDays, targetDayMillis),
-                        homeSelectedHijri = IslamicCalendar.todayHijri(targetDayMillis),
-                        nightWorshipWindows = windows,
-                        leaveForMasjidInfo = leaveInfo
-                    )
-                }
-                delay(1_000L)
+                delay(if (isLiveHomeVisible) 1_000L else 5_000L)
             }
         }
 
@@ -604,7 +564,64 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun emitRefreshedHomeClock(state: MasjidMapUiState, now: Long = System.currentTimeMillis()) {
+        val ref = state.userLocation ?: state.mapCenter ?: LatLngPoint(21.4225, 39.8262)
+        val offsetDays = state.selectedHomeDateOffsetDays
+        val targetDayMillis = now + offsetDays * 86_400_000L
+        val schedule = PrayerTimeCalculator.calculateSchedule(
+            latitude = ref.latitude,
+            longitude = ref.longitude,
+            nowMillis = targetDayMillis,
+            method = state.calculationMethod,
+            madhab = state.asrMadhab
+        )
+        val solarHorizon = PrayerTimeCalculator.calculateSolarHorizonState(
+            latitude = ref.latitude,
+            longitude = ref.longitude,
+            dayMillis = targetDayMillis,
+            nowMillis = now,
+            isSelectedDayToday = offsetDays == 0,
+            method = state.calculationMethod,
+            madhab = state.asrMadhab
+        )
+        val windows = PrayerTimeCalculator.calculateNightWorshipWindows(
+            latitude = ref.latitude,
+            longitude = ref.longitude,
+            nowMillis = now,
+            method = state.calculationMethod,
+            madhab = state.asrMadhab
+        )
+        val todayScheduleForLeave = if (offsetDays == 0) {
+            schedule
+        } else {
+            PrayerTimeCalculator.calculateSchedule(
+                latitude = ref.latitude,
+                longitude = ref.longitude,
+                nowMillis = now,
+                method = state.calculationMethod,
+                madhab = state.asrMadhab
+            )
+        }
+        val leaveInfo = computeLeaveInfoForState(
+            state.copy(homePrayerSchedule = todayScheduleForLeave),
+            nowMillis = now
+        )
+        _uiState.update {
+            it.copy(
+                homePrayerSchedule = schedule,
+                homeSolarHorizon = solarHorizon,
+                homeSelectedDateLabel = formatHomeDateLabel(offsetDays, targetDayMillis),
+                homeSelectedHijri = IslamicCalendar.todayHijri(targetDayMillis),
+                nightWorshipWindows = windows,
+                leaveForMasjidInfo = leaveInfo
+            )
+        }
+    }
+
     fun selectTab(tab: MainTab) {
+        if (tab == MainTab.HOME) {
+            emitRefreshedHomeClock(_uiState.value)
+        }
         _uiState.update { current ->
             val tabCompleted = when (tab) {
                 MainTab.HOME -> current.hasCompletedHomeOnboarding
@@ -638,32 +655,35 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMasjids = true, errorMessage = null) }
 
-            // Seed cached fix & locally saved masjids in <50ms while fresh GPS resolves
+            // Seed cached fix & locally saved masjids in <50ms off Main thread while fresh GPS resolves
             val currentBeforeFix = _uiState.value
             if (currentBeforeFix.userLocation == null) {
                 val fastLoc = locationProvider.getFastCachedLocation()
                 if (fastLoc != null) {
-                    val quickSchedule = PrayerTimeCalculator.calculateSchedule(
-                        latitude = fastLoc.latitude,
-                        longitude = fastLoc.longitude,
-                        method = currentBeforeFix.calculationMethod,
-                        madhab = currentBeforeFix.asrMadhab
-                    )
-                    val quickMasjids = if (currentBeforeFix.masjids.isEmpty()) {
-                        repository.loadOfflineMasjidsNow(
-                            center = fastLoc,
-                            referenceForDistance = fastLoc,
+                    val (quickSchedule, quickMasjids, quickMetrics) = withContext(Dispatchers.IO) {
+                        val sch = PrayerTimeCalculator.calculateSchedule(
+                            latitude = fastLoc.latitude,
+                            longitude = fastLoc.longitude,
                             method = currentBeforeFix.calculationMethod,
                             madhab = currentBeforeFix.asrMadhab
                         )
-                    } else {
-                        repository.recalculateDistances(currentBeforeFix.masjids, fastLoc)
+                        val mList = if (currentBeforeFix.masjids.isEmpty()) {
+                            repository.loadOfflineMasjidsNow(
+                                center = fastLoc,
+                                referenceForDistance = fastLoc,
+                                method = currentBeforeFix.calculationMethod,
+                                madhab = currentBeforeFix.asrMadhab
+                            )
+                        } else {
+                            repository.recalculateDistances(currentBeforeFix.masjids, fastLoc)
+                        }
+                        val metrics = repository.loadOfflineRoadMetricsNow(
+                            origin = fastLoc,
+                            masjids = mList,
+                            travelMode = currentBeforeFix.travelMode
+                        )
+                        Triple(sch, mList, metrics)
                     }
-                    val quickMetrics = repository.loadOfflineRoadMetricsNow(
-                        origin = fastLoc,
-                        masjids = quickMasjids,
-                        travelMode = currentBeforeFix.travelMode
-                    )
                     val quickLabel = locationProvider.getCachedReverseLocationLabel(fastLoc)
                         ?: currentBeforeFix.homeLocationLabel.takeUnless {
                             LocationProvider.isPlaceholderLocationLabel(it)
@@ -705,31 +725,34 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
                 return@launch
             }
             val current = _uiState.value
-            val homeSchedule = PrayerTimeCalculator.calculateSchedule(
-                latitude = loc.latitude,
-                longitude = loc.longitude,
-                method = current.calculationMethod,
-                madhab = current.asrMadhab
-            )
             val maxStaleRadius = current.searchRadiusKm * 1000.0 * 1.5
-            val recalculatedExisting = if (current.masjids.isNotEmpty()) {
-                repository.recalculateDistances(current.masjids, loc)
-                    .filter { PrayerTimeCalculator.distanceMeters(loc, it.location) <= maxStaleRadius }
-            } else {
-                emptyList()
-            }.ifEmpty {
-                repository.loadOfflineMasjidsNow(
-                    center = loc,
-                    referenceForDistance = loc,
+            val (homeSchedule, recalculatedExisting, offlineMetrics) = withContext(Dispatchers.IO) {
+                val sch = PrayerTimeCalculator.calculateSchedule(
+                    latitude = loc.latitude,
+                    longitude = loc.longitude,
                     method = current.calculationMethod,
                     madhab = current.asrMadhab
                 )
+                val existing = if (current.masjids.isNotEmpty()) {
+                    repository.recalculateDistances(current.masjids, loc)
+                        .filter { PrayerTimeCalculator.distanceMeters(loc, it.location) <= maxStaleRadius }
+                } else {
+                    emptyList()
+                }.ifEmpty {
+                    repository.loadOfflineMasjidsNow(
+                        center = loc,
+                        referenceForDistance = loc,
+                        method = current.calculationMethod,
+                        madhab = current.asrMadhab
+                    )
+                }
+                val metrics = repository.loadOfflineRoadMetricsNow(
+                    origin = loc,
+                    masjids = existing,
+                    travelMode = current.travelMode
+                )
+                Triple(sch, existing, metrics)
             }
-            val offlineMetrics = repository.loadOfflineRoadMetricsNow(
-                origin = loc,
-                masjids = recalculatedExisting,
-                travelMode = current.travelMode
-            )
             val immediateLabel = locationProvider.getCachedReverseLocationLabel(loc)
                 ?: current.homeLocationLabel.takeUnless {
                     LocationProvider.isPlaceholderLocationLabel(it)
@@ -935,20 +958,44 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
                 referenceForDistance = reference,
                 method = state.calculationMethod,
                 madhab = state.asrMadhab,
-                radiusMeters = state.searchRadiusKm * 1000.0
+                radiusMeters = state.searchRadiusKm * 1000.0,
+                onPartialResults = { partial ->
+                    if (partial.isNotEmpty()) {
+                        val partialMetrics = repository.loadOfflineRoadMetricsNow(
+                            origin = reference,
+                            masjids = partial,
+                            travelMode = state.travelMode
+                        )
+                        _uiState.update { cur ->
+                            cur.copy(
+                                isLoadingMasjids = false,
+                                searchReferenceLocation = center,
+                                masjids = partial,
+                                roadMetricsByMasjidId = partialMetrics,
+                                selectedMasjid = cur.selectedMasjid?.let { sel ->
+                                    partial.firstOrNull { it.id == sel.id }
+                                } ?: partial.firstOrNull()
+                            )
+                        }
+                    }
+                }
             )
-            val cachedMetrics = repository.loadOfflineRoadMetricsNow(
-                origin = reference,
-                masjids = result.masjids,
-                travelMode = state.travelMode
-            )
+            val cachedMetrics = withContext(Dispatchers.IO) {
+                repository.loadOfflineRoadMetricsNow(
+                    origin = reference,
+                    masjids = result.masjids,
+                    travelMode = state.travelMode
+                )
+            }
             _uiState.update {
                 it.copy(
                     isLoadingMasjids = false,
                     searchReferenceLocation = center,
                     masjids = result.masjids,
                     roadMetricsByMasjidId = cachedMetrics,
-                    selectedMasjid = result.masjids.firstOrNull(),
+                    selectedMasjid = it.selectedMasjid?.let { sel ->
+                        result.masjids.firstOrNull { m -> m.id == sel.id }
+                    } ?: result.masjids.firstOrNull(),
                     offlineNotice = result.notice,
                     errorMessage = if (result.masjids.isEmpty()) {
                         "No masjids found within ${state.searchRadiusKm} km. Tap the radius chip to widen your search."
@@ -1928,6 +1975,32 @@ class MasjidMapViewModel(application: Application) : AndroidViewModel(applicatio
     fun setSoundEffectsEnabled(enabled: Boolean) {
         AppSoundEffects.isEnabled = enabled
         viewModelScope.launch { prefs.setSoundEffectsEnabled(enabled) }
+    }
+
+    fun setAutoJumuahModeEnabled(enabled: Boolean) {
+        viewModelScope.launch { prefs.setAutoJumuahModeEnabled(enabled) }
+    }
+
+    fun toggleJumuahSunnah(item: JumuahSunnahItem, weekKey: String) {
+        val checked = worshipTrackerRepo.toggleJumuahSunnah(item, weekKey)
+        if (checked) {
+            val doneCount = worshipTrackerRepo.state.value.jumuahChecklist.completedCount
+            AppSoundEffects.play(
+                appContext,
+                if (doneCount >= JumuahSunnahItem.entries.size) SoundEffectType.SUCCESS_CHIME else SoundEffectType.SOFT_TAP
+            )
+        } else {
+            AppSoundEffects.play(appContext, SoundEffectType.SOFT_TAP)
+        }
+    }
+
+    fun markJumuahKahfStarted(weekKey: String) {
+        worshipTrackerRepo.markJumuahSunnahDone(JumuahSunnahItem.KAHF, weekKey)
+    }
+
+    fun incrementJumuahSalawat(amount: Int = 10, weekKey: String) {
+        worshipTrackerRepo.incrementJumuahSalawat(amount, weekKey)
+        AppSoundEffects.play(appContext, SoundEffectType.TASBEEH_TICK)
     }
 
     fun startInteractiveWalkthrough() {

@@ -3,6 +3,9 @@ package com.example.data
 import android.content.Context
 import com.example.domain.CurrencyPreset
 import com.example.domain.DailyWorshipLog
+import com.example.domain.IslamicCalendar
+import com.example.domain.JumuahChecklistState
+import com.example.domain.JumuahSunnahItem
 import com.example.domain.NisabStandard
 import com.example.domain.PrayerLogStatus
 import com.example.domain.PrayerName
@@ -24,7 +27,8 @@ data class WorshipTrackerState(
     val khatamCompletedPages: Int = 0,
     val zakatCurrency: CurrencyPreset = CurrencyPreset.USD,
     val zakatNisabStandard: NisabStandard = NisabStandard.SILVER,
-    val qadaCounts: Map<PrayerName, Int> = emptyMap()
+    val qadaCounts: Map<PrayerName, Int> = emptyMap(),
+    val jumuahChecklist: JumuahChecklistState = JumuahChecklistState()
 ) {
     val todayLog: DailyWorshipLog
         get() = logsByDate[todayKey] ?: DailyWorshipLog(dateKey = todayKey)
@@ -131,6 +135,73 @@ class WorshipTrackerRepository private constructor(context: Context) {
         _state.value = _state.value.copy(qadaCounts = emptyMap())
     }
 
+    fun toggleJumuahSunnah(
+        item: JumuahSunnahItem,
+        weekKey: String = IslamicCalendar.fridayWeekKey()
+    ): Boolean {
+        val current = currentJumuahForWeek(weekKey)
+        val updatedIds = current.completedIds.toMutableSet()
+        val nowChecked = if (updatedIds.contains(item.id)) {
+            updatedIds.remove(item.id)
+            false
+        } else {
+            updatedIds.add(item.id)
+            true
+        }
+        val next = current.copy(weekKey = weekKey, completedIds = updatedIds)
+        saveJumuahChecklist(next)
+        _state.value = _state.value.copy(jumuahChecklist = next)
+        return nowChecked
+    }
+
+    fun markJumuahSunnahDone(
+        item: JumuahSunnahItem,
+        weekKey: String = IslamicCalendar.fridayWeekKey()
+    ) {
+        val current = currentJumuahForWeek(weekKey)
+        if (current.completedIds.contains(item.id)) return
+        val next = current.copy(weekKey = weekKey, completedIds = current.completedIds + item.id)
+        saveJumuahChecklist(next)
+        _state.value = _state.value.copy(jumuahChecklist = next)
+    }
+
+    fun incrementJumuahSalawat(
+        amount: Int = 10,
+        weekKey: String = IslamicCalendar.fridayWeekKey()
+    ): Int {
+        val current = currentJumuahForWeek(weekKey)
+        val nextCount = (current.salawatCount + amount).coerceIn(0, 999_999)
+        val updatedIds = if (nextCount > 0) current.completedIds + JumuahSunnahItem.SALAWAT.id else current.completedIds
+        val next = current.copy(weekKey = weekKey, completedIds = updatedIds, salawatCount = nextCount)
+        saveJumuahChecklist(next)
+        _state.value = _state.value.copy(jumuahChecklist = next)
+        return nextCount
+    }
+
+    private fun currentJumuahForWeek(weekKey: String): JumuahChecklistState {
+        val cur = _state.value.jumuahChecklist
+        return if (cur.weekKey == weekKey) cur else JumuahChecklistState(weekKey = weekKey)
+    }
+
+    private fun saveJumuahChecklist(state: JumuahChecklistState) {
+        prefs.edit()
+            .putString(KEY_JUMUAH_WEEK, state.weekKey)
+            .putStringSet(KEY_JUMUAH_DONE_IDS, state.completedIds)
+            .putInt(KEY_JUMUAH_SALAWAT, state.salawatCount)
+            .apply()
+    }
+
+    private fun loadJumuahChecklist(): JumuahChecklistState {
+        val activeWeek = IslamicCalendar.fridayWeekKey()
+        val storedWeek = prefs.getString(KEY_JUMUAH_WEEK, null)
+        if (storedWeek != activeWeek) {
+            return JumuahChecklistState(weekKey = activeWeek)
+        }
+        val ids = prefs.getStringSet(KEY_JUMUAH_DONE_IDS, emptySet())?.toSet() ?: emptySet()
+        val salawat = prefs.getInt(KEY_JUMUAH_SALAWAT, 0).coerceAtLeast(0)
+        return JumuahChecklistState(weekKey = activeWeek, completedIds = ids, salawatCount = salawat)
+    }
+
     fun recentDateKeys(days: Int = 14): List<String> {
         val cal = Calendar.getInstance()
         val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -184,7 +255,8 @@ class WorshipTrackerRepository private constructor(context: Context) {
             khatamCompletedPages = pages,
             zakatCurrency = currency,
             zakatNisabStandard = nisab,
-            qadaCounts = loadQadaCounts()
+            qadaCounts = loadQadaCounts(),
+            jumuahChecklist = loadJumuahChecklist()
         )
     }
 
@@ -267,6 +339,9 @@ class WorshipTrackerRepository private constructor(context: Context) {
         private const val KEY_ZAKAT_CURRENCY = "zakat_currency"
         private const val KEY_ZAKAT_NISAB = "zakat_nisab"
         private const val KEY_QADA_COUNTS = "qada_counts_json"
+        private const val KEY_JUMUAH_WEEK = "jumuah_week_key"
+        private const val KEY_JUMUAH_DONE_IDS = "jumuah_done_ids"
+        private const val KEY_JUMUAH_SALAWAT = "jumuah_salawat_count"
 
         @Volatile
         private var instance: WorshipTrackerRepository? = null

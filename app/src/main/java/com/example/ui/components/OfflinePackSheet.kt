@@ -80,7 +80,7 @@ fun OfflinePackSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    // Default is EVERYTHING checked; user can deselect any pack, Tafsir, or Reciter
+    // Core offline packs selected by default (~189 MB); heavy audio recitations (~7 GB) are opt-in below
     var selection by remember { mutableStateOf(OfflineDownloadSelection()) }
 
     val usedMbText = String.format(Locale.US, "%.1f MB used", offlineStorageBytes / (1024.0 * 1024.0))
@@ -93,6 +93,13 @@ fun OfflinePackSheet(
         selection.includeQuranText &&
         selection.selectedTafsirIds.containsAll(allTafsirIds) &&
         selection.selectedReciterIds.containsAll(allReciterIds) &&
+        selection.includeHadithBooks &&
+        selection.includeAdhanAlerts
+
+    val isCoreAllSelected = selection.includeAreaMap &&
+        selection.includeQuranText &&
+        selection.selectedTafsirIds.containsAll(allTafsirIds) &&
+        selection.selectedReciterIds.isEmpty() &&
         selection.includeHadithBooks &&
         selection.includeAdhanAlerts
 
@@ -129,7 +136,7 @@ fun OfflinePackSheet(
                             libraryStatus.isEverythingDownloaded ->
                                 "100% downloaded · Everything works offline"
                             isOnline ->
-                                "All packs selected by default — customize below"
+                                "Core packs selected · Recitations optional below"
                             else ->
                                 "Offline · Connect briefly to download packs"
                         },
@@ -278,7 +285,7 @@ fun OfflinePackSheet(
                                     includeAdhanAlerts = false
                                 )
                             } else {
-                                OfflineDownloadSelection()
+                                OfflineDownloadSelection.allIncludingAudio()
                             }
                         },
                         enabled = !isDownloadingBatch,
@@ -410,7 +417,11 @@ fun OfflinePackSheet(
             SelectablePackCard(
                 icon = Icons.AutoMirrored.Filled.VolumeUp,
                 title = OfflinePackCategory.QURAN_AUDIO.title,
-                subtitle = "${libraryStatus.completeRecitersCount} / ${QuranReciterOption.entries.size} full reciters (114 Surahs each)",
+                subtitle = if (anyReciterSelected || allAudioComplete) {
+                    "${libraryStatus.completeRecitersCount} / ${QuranReciterOption.entries.size} full reciters (114 Surahs each)"
+                } else {
+                    "${libraryStatus.completeRecitersCount} / ${QuranReciterOption.entries.size} saved · Off by default (tap to add)"
+                },
                 sizeBadge = if (allAudioComplete) {
                     "Saved"
                 } else {
@@ -543,7 +554,7 @@ fun OfflinePackSheet(
                         text = when {
                             isDownloadingBatch -> "Downloading…"
                             !hasPendingInSelection -> "Select at least one pack"
-                            isEverythingSelected -> "Download All · $selectedSizeLabel"
+                            isEverythingSelected || isCoreAllSelected -> "Download All · $selectedSizeLabel"
                             else -> "Download Selected · $selectedSizeLabel"
                         },
                         fontWeight = FontWeight.SemiBold

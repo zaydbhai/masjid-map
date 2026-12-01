@@ -160,7 +160,7 @@ class PrayerTimeCalculatorTest {
         val home = LatLngPoint(24.9200, 67.1200)
         val query = com.example.data.MasjidRepository.buildOverpassQuery(home, radiusMeters = 10_000)
         assertTrue(query.contains("[\"building\"=\"mosque\"]"))
-        assertTrue(query.contains("out center 400;"))
+        assertTrue(query.contains("out center 250;"))
 
         // Mosque behind the house tagged as building=mosque + overlapping unnamed node within 15m, plus a distant 4km masjid
         val elements = listOf(
@@ -750,13 +750,18 @@ class PrayerTimeCalculatorTest {
             com.example.domain.QuranTafsirOption.entries.size,
             defaultSelection.selectedTafsirIds.size
         )
+        assertTrue(defaultSelection.selectedReciterIds.isEmpty())
+
+        val totalCoreMb = com.example.domain.OfflineDownloadEstimator.estimateTotalAllRemainingMb(emptyStatus)
+        assertTrue("Expected default Download All estimate ~188.5 MB (< 300 MB), got $totalCoreMb", totalCoreMb in 150.0..300.0)
+
+        val allWithAudioSelection = com.example.domain.OfflineDownloadSelection.allIncludingAudio()
         assertEquals(
             com.example.domain.QuranReciterOption.entries.size,
-            defaultSelection.selectedReciterIds.size
+            allWithAudioSelection.selectedReciterIds.size
         )
-
-        val totalAllMb = com.example.domain.OfflineDownloadEstimator.estimateTotalAllRemainingMb(emptyStatus)
-        assertTrue("Expected full offline estimate > 2000 MB, got $totalAllMb", totalAllMb > 2000.0)
+        val totalAllMb = com.example.domain.OfflineDownloadEstimator.estimateRemainingMb(emptyStatus, allWithAudioSelection)
+        assertTrue("Expected full offline estimate with audio > 2000 MB, got $totalAllMb", totalAllMb > 2000.0)
         assertEquals("2.2 GB", com.example.domain.OfflineDownloadEstimator.formatSizeLabel(2222.0))
         assertEquals("52 MB", com.example.domain.OfflineDownloadEstimator.formatSizeLabel(52.0))
         assertEquals("4.5 MB", com.example.domain.OfflineDownloadEstimator.formatSizeLabel(4.5))

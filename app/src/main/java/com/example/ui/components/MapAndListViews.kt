@@ -214,10 +214,38 @@ fun MasjidOpenStreetMap(
         }
     }
 
+    val overlaySignature = remember(
+        activeRoute,
+        userLocation,
+        masjids,
+        selectedMasjid?.id,
+        travelMode,
+        roadMetricsById,
+        routeColorInt,
+        selectedPinColor,
+        defaultPinColor,
+        userDotColor
+    ) {
+        listOf(
+            activeRoute,
+            userLocation,
+            masjids,
+            selectedMasjid?.id,
+            travelMode,
+            roadMetricsById,
+            routeColorInt,
+            selectedPinColor,
+            defaultPinColor,
+            userDotColor
+        )
+    }
+
     AndroidView(
         factory = { mapView },
         update = { view ->
             view.setUseDataConnection(isOnline)
+            if (view.tag == overlaySignature) return@AndroidView
+            view.tag = overlaySignature
             view.overlays.clear()
 
             // Active route polyline

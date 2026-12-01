@@ -11,6 +11,7 @@ import com.example.domain.HadithCatalog
 import com.example.domain.HadithChapter
 import com.example.domain.HadithEntry
 import com.example.domain.HadithSearchHit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,14 +47,11 @@ class HadithViewModel(application: Application) : AndroidViewModel(application) 
     private val extrasRepo = BookmarksAndMasjidExtrasRepository.getInstance(application)
     private var globalSearchJob: Job? = null
 
-    private val _uiState = MutableStateFlow(
-        HadithUiState(
-            offlineReadyBookIds = repository.getOfflineReadyBookIds()
-        )
-    )
+    private val _uiState = MutableStateFlow(HadithUiState())
     val uiState: StateFlow<HadithUiState> = _uiState.asStateFlow()
 
     init {
+        refreshOfflineState()
         viewModelScope.launch {
             extrasRepo.hadithBookmarks.collect { saved ->
                 _uiState.update { it.copy(bookmarkedHadiths = saved) }
@@ -62,8 +60,9 @@ class HadithViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun refreshOfflineState() {
-        _uiState.update {
-            it.copy(offlineReadyBookIds = repository.getOfflineReadyBookIds())
+        viewModelScope.launch(Dispatchers.IO) {
+            val ready = repository.getOfflineReadyBookIds()
+            _uiState.update { it.copy(offlineReadyBookIds = ready) }
         }
     }
 

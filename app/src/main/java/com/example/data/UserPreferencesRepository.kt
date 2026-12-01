@@ -84,7 +84,8 @@ data class UserSettings(
     val hasCompletedMasjidsOnboarding: Boolean = false,
     val hasCompletedQuranOnboarding: Boolean = false,
     val hasCompletedHadithOnboarding: Boolean = false,
-    val soundEffectsEnabled: Boolean = true
+    val soundEffectsEnabled: Boolean = true,
+    val autoJumuahModeEnabled: Boolean = true
 ) {
     fun isPrayerAlertEnabled(name: PrayerName): Boolean = when (name) {
         PrayerName.FAJR -> notifyFajr
@@ -156,6 +157,7 @@ class UserPreferencesRepository(private val context: Context) {
         val HAS_COMPLETED_QURAN_ONBOARDING = booleanPreferencesKey("has_completed_quran_onboarding")
         val HAS_COMPLETED_HADITH_ONBOARDING = booleanPreferencesKey("has_completed_hadith_onboarding")
         val SOUND_EFFECTS_ENABLED = booleanPreferencesKey("sound_effects_enabled")
+        val AUTO_JUMUAH_MODE = booleanPreferencesKey("auto_jumuah_mode_enabled")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -219,7 +221,8 @@ class UserPreferencesRepository(private val context: Context) {
             hasCompletedMasjidsOnboarding = prefs[Keys.HAS_COMPLETED_MASJIDS_ONBOARDING] ?: false,
             hasCompletedQuranOnboarding = prefs[Keys.HAS_COMPLETED_QURAN_ONBOARDING] ?: false,
             hasCompletedHadithOnboarding = prefs[Keys.HAS_COMPLETED_HADITH_ONBOARDING] ?: false,
-            soundEffectsEnabled = prefs[Keys.SOUND_EFFECTS_ENABLED] ?: true
+            soundEffectsEnabled = prefs[Keys.SOUND_EFFECTS_ENABLED] ?: true,
+            autoJumuahModeEnabled = prefs[Keys.AUTO_JUMUAH_MODE] ?: true
         )
     }
 
@@ -445,5 +448,9 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setSoundEffectsEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SOUND_EFFECTS_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoJumuahModeEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_JUMUAH_MODE] = enabled }
     }
 }

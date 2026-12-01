@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 data class QuranPlaybackSnapshot(
     val playingSurah: Int? = null,
@@ -63,6 +64,7 @@ class QuranPlaybackController private constructor(context: Context) {
     private var sleepTimerJob: Job? = null
     private var pausedByTransientFocusLoss = false
     private var audioFocusRequest: AudioFocusRequest? = null
+    private val playbackSessionToken = AtomicLong(0L)
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -73,7 +75,7 @@ class QuranPlaybackController private constructor(context: Context) {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 if (_snapshot.value.isPlaying) {
                     pausedByTransientFocusLoss = true
-                    pausePlayback()
+                    pausePlayback(byFocusLoss = true)
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
@@ -163,9 +165,12 @@ class QuranPlaybackController private constructor(context: Context) {
         }
     }
 
-    fun pausePlayback() {
+    fun pausePlayback(byFocusLoss: Boolean = false) {
         val current = _snapshot.value
         if (current.playingSurah == null) return
+        if (!byFocusLoss) {
+            pausedByTransientFocusLoss = false
+        }
         audioPlayer.pause()
         progressJob?.cancel()
         if (!pausedByTransientFocusLoss) {
@@ -176,6 +181,7 @@ class QuranPlaybackController private constructor(context: Context) {
     }
 
     fun resumePlayback() {
+        pausedByTransientFocusLoss = false
         val current = _snapshot.value
         val surah = current.playingSurah ?: return
         val ayah = current.playingAyah ?: return
@@ -348,6 +354,7 @@ class QuranPlaybackController private constructor(context: Context) {
     }
 
     fun stopAudio() {
+        playbackSessionToken.incrementAndGet()
         playJob?.cancel()
         prefetchJob?.cancel()
         progressJob?.cancel()
@@ -385,11 +392,16 @@ class QuranPlaybackController private constructor(context: Context) {
         reciter: QuranReciterOption = _snapshot.value.reciter,
         preserveRepeatCounter: Boolean = false
     ) {
+        pausedByTransientFocusLoss = false
+        val token = playbackSessionToken.incrementAndGet()
         playJob?.cancel()
         prefetchJob?.cancel()
         progressJob?.cancel()
         val surahInfo = SurahCatalog.byNumber(surahNumber)
         val safeAyah = ayahNumber.coerceIn(1, surahInfo.ayahCount)
+        val expectedLocalPath = audioPlayer.localAyahFile(reciter, surahNumber, safeAyah).absolutePath
+        // Immediately stop any active/preparing track before fetching next Ayah so two Ayahs can never overlap
+        audioPlayer.stopActiveAndInvalidate(preserveStandbyPath = expectedLocalPath)
 
         playJob = scope.launch {
             val alreadyCached = audioPlayer.isAyahCached(reciter, surahNumber, safeAyah)
@@ -416,10 +428,12 @@ class QuranPlaybackController private constructor(context: Context) {
                 requestAudioFocus()
                 audioPlayer.setVolumeDuck(false)
                 val localFile = audioPlayer.ensureAyahAudioCached(reciter, surahNumber, safeAyah)
+                if (playbackSessionToken.get() != token) return@launch
                 audioPlayer.playLocalFile(
                     file = localFile,
                     speed = _snapshot.value.playbackSpeed,
                     onPrepared = { durMs ->
+                        if (playbackSessionToken.get() != token) return@playLocalFile
                         _snapshot.update {
                             it.copy(
                                 isBuffering = false,
@@ -433,6 +447,7 @@ class QuranPlaybackController private constructor(context: Context) {
                         scheduleLookaheadPrefetch(surahNumber, safeAyah, reciter)
                     },
                     onCompletion = {
+                        if (playbackSessionToken.get() != token) return@playLocalFile
                         progressJob?.cancel()
                         val st = _snapshot.value
                         val step = resolveNextAyahStep(
@@ -491,6 +506,7 @@ class QuranPlaybackController private constructor(context: Context) {
                         }
                     },
                     onError = { err ->
+                        if (playbackSessionToken.get() != token) return@playLocalFile
                         progressJob?.cancel()
                         _snapshot.update {
                             it.copy(
@@ -505,6 +521,7 @@ class QuranPlaybackController private constructor(context: Context) {
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
             } catch (t: Throwable) {
+                if (playbackSessionToken.get() != token) return@launch
                 _snapshot.update {
                     it.copy(
                         isBuffering = false,

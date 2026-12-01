@@ -134,6 +134,8 @@ fun SettingsSheet(
     onToggleLeaveForMasjid: (Boolean) -> Unit,
     onSelectLeavePrepMinutes: (Int) -> Unit,
     onToggleMasjidGeofenceDnd: (Boolean) -> Unit,
+    autoJumuahModeEnabled: Boolean = true,
+    onToggleAutoJumuahMode: (Boolean) -> Unit = {},
     onToggleTajwid: (Boolean) -> Unit,
     onPreviewAdhan: (PrayerAlertSound) -> Unit,
     onStopAdhan: () -> Unit,
@@ -880,6 +882,32 @@ fun SettingsSheet(
                             }
                         },
                         modifier = Modifier.testTag("masjid_geofence_dnd_switch")
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                // Automatic Jumu'ah Mode
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Automatic Jumu'ah Mode",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = "Automatically activates Thursday after Maghrib through Friday with Surah Al-Kahf player, Khutbah times & Sunnah checklist",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = autoJumuahModeEnabled,
+                        onCheckedChange = onToggleAutoJumuahMode,
+                        modifier = Modifier.testTag("auto_jumuah_mode_switch")
                     )
                 }
             }

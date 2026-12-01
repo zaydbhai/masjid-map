@@ -18,4 +18,6 @@
     <string name="widget_name">Masjid Map · Prayer &amp; Tools</string>
     <string name="widget_description">Compact customizable prayer countdown, Qibla bearing, Tasbeeh +1, Qur\'an resume, and Hijri calendar.</string>
     <string name="qs_tile_next_prayer">Next Prayer</string>
+    <string name="car_media_label">Masjid Map Qur\'an Audio</string>
+    <string name="car_app_label">Masjid Map Car</string>
 </resources>

@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoStories
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Navigation
+import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Schedule
@@ -55,6 +58,8 @@ import androidx.compose.material.icons.outlined.Mosque
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -88,6 +93,7 @@ import com.example.audio.SoundEffectType
 import com.example.domain.DailyWorshipLog
 import com.example.domain.HadithEntry
 import com.example.domain.IslamicCalendar
+import com.example.domain.JumuahSunnahItem
 import com.example.domain.OfflineDownloadEstimator
 import com.example.domain.PrayerLogStatus
 import com.example.domain.PrayerName
@@ -127,6 +133,11 @@ fun HomeScreen(
     onShiftPrayerDate: (Int) -> Unit,
     onResetPrayerDate: () -> Unit,
     onNavigateTab: (MainTab) -> Unit,
+    isPlayingKahf: Boolean = false,
+    onListenAlKahf: () -> Unit = {},
+    onMarkJumuahKahfStarted: (String) -> Unit = {},
+    onToggleJumuahSunnah: (JumuahSunnahItem, String) -> Unit = { _, _ -> },
+    onIncrementJumuahSalawat: (String) -> Unit = {},
     activeWalkthroughStepId: String? = null,
     modifier: Modifier = Modifier
 ) {
@@ -140,8 +151,13 @@ fun HomeScreen(
     val nextPrayer = schedule.nextPrayer
     val isTodaySelected = state.selectedHomeDateOffsetDays == 0
     val hijriSelected = state.homeSelectedHijri
-    val isJumuah = remember(state.selectedHomeDateOffsetDays) {
-        IslamicCalendar.isJumuah(System.currentTimeMillis() + state.selectedHomeDateOffsetDays * 86_400_000L)
+    val jumuahStatus = remember(state.selectedHomeDateOffsetDays, schedule) {
+        IslamicCalendar.resolveJumuahWindowStatus(
+            nowMillis = System.currentTimeMillis(),
+            todayMaghribMillis = schedule.entries.firstOrNull { it.name == PrayerName.MAGHRIB }?.timeMillis,
+            todayAsrMillis = schedule.entries.firstOrNull { it.name == PrayerName.ASR }?.timeMillis,
+            targetDayOffsetDays = state.selectedHomeDateOffsetDays
+        )
     }
     val lastSurahInfo = remember(state.lastReadSurah) {
         SurahCatalog.surahs.firstOrNull { it.number == state.lastReadSurah }
@@ -250,8 +266,10 @@ fun HomeScreen(
                             }
                         }
 
-                        if (!state.offlineLibraryStatus.isEverythingDownloaded) {
-                            val remainingMb = OfflineDownloadEstimator.estimateTotalAllRemainingMb(state.offlineLibraryStatus)
+                        val remainingMb = OfflineDownloadEstimator.estimateTotalAllRemainingMb(state.offlineLibraryStatus)
+                        if (state.isDownloadingOfflineBatch ||
+                            (!state.offlineLibraryStatus.isEverythingDownloaded && remainingMb > 0.05)
+                        ) {
                             val sizeLabel = OfflineDownloadEstimator.formatSizeLabel(remainingMb)
                             IconButton(
                                 onClick = onOpenOfflineSheet,
@@ -457,9 +475,9 @@ fun HomeScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = Color.White
                                     )
-                                    if (isJumuah) {
+                                    if (jumuahStatus.isActive) {
                                         Text(
-                                            text = "· Jumu'ah",
+                                            text = "· ${jumuahStatus.badgeLabel}",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = heroMood.accentGlowColor
@@ -976,41 +994,240 @@ fun HomeScreen(
                         }
                     }
 
-                    // Inline Friday Al-Kahf Prompt
-                    if (isJumuah) {
-                        HorizontalDivider(color = borderColor.copy(alpha = 0.45f))
+                }
+            }
+
+            // Automatic Jumu'ah Mode Card (Thursday after Maghrib through Friday)
+            if (state.autoJumuahModeEnabled && jumuahStatus.isActive) {
+                val checklist = state.worshipTrackerState.jumuahChecklist.takeIf {
+                    it.weekKey == jumuahStatus.weekKey
+                } ?: com.example.domain.JumuahChecklistState(weekKey = jumuahStatus.weekKey)
+                val homeMasjid = state.homeMasjid
+                val homeJumuahTimes = homeMasjid?.let { state.jumuahByMasjid[it.id] }
+
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = cardSurface,
+                    border = BorderStroke(
+                        1.dp,
+                        MaterialTheme.colorScheme.primary.copy(
+                            alpha = if (reading.highContrastLargePrint) 0.9f else 0.38f
+                        )
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 600.dp)
+                        .testTag("home_jumuah_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { onOpenSurah(18) }
-                                .padding(vertical = 4.dp)
-                                .testTag("home_jumuah_card"),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = jumuahStatus.badgeLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "${checklist.completedCount}/${JumuahSunnahItem.entries.size} Sunnahs",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                text = jumuahStatus.headline,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = jumuahStatus.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        if (homeMasjid != null) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable(onClick = onOpenHomeMasjidTimes)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Mosque,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column {
+                                            Text(
+                                                text = homeMasjid.name,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = if (homeJumuahTimes?.isConfigured == true) {
+                                                    "Khutbah · ${homeJumuahTimes.summaryText()}"
+                                                } else {
+                                                    "Tap to add Jumu'ah Khutbah times"
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = "Open masjid Jumu'ah times",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                                    onMarkJumuahKahfStarted(jumuahStatus.weekKey)
+                                    onOpenSurah(18)
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("home_jumuah_kahf_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.MenuBook,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(18.dp)
                                 )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Read Al-Kahf", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+
+                            Button(
+                                onClick = {
+                                    AppSoundEffects.play(context, SoundEffectType.SOFT_TAP)
+                                    onMarkJumuahKahfStarted(jumuahStatus.weekKey)
+                                    onListenAlKahf()
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("home_jumuah_play_kahf_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (isPlayingKahf) {
+                                        Icons.Filled.Pause
+                                    } else {
+                                        Icons.AutoMirrored.Filled.VolumeUp
+                                    },
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Jumu'ah Sunnah · Read Surah Al-Kahf (18)",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    if (isPlayingKahf) "Playing Kahf" else "Listen Kahf",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Text(
-                                text = "Open ›",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.testTag("home_jumuah_kahf_button")
-                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            JumuahSunnahItem.entries.forEach { item ->
+                                val done = checklist.completedIds.contains(item.id)
+                                if (item == JumuahSunnahItem.SALAWAT) {
+                                    FilterChip(
+                                        selected = done || checklist.salawatCount > 0,
+                                        onClick = { onIncrementJumuahSalawat(jumuahStatus.weekKey) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (done) Icons.Filled.CheckCircle else Icons.Filled.AutoAwesome,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                if (checklist.salawatCount > 0) {
+                                                    "Salawat +10 (${checklist.salawatCount})"
+                                                } else {
+                                                    "Salawat +10"
+                                                }
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("jumuah_chip_salawat")
+                                    )
+                                } else {
+                                    FilterChip(
+                                        selected = done,
+                                        onClick = { onToggleJumuahSunnah(item, jumuahStatus.weekKey) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (done) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = { Text(item.label) },
+                                        modifier = Modifier.testTag("jumuah_chip_${item.id}")
+                                    )
+                                }
+                            }
                         }
                     }
                 }

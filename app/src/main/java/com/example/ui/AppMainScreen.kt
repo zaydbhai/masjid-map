@@ -383,6 +383,21 @@ fun AppMainScreen(
                                 onShiftPrayerDate = masjidViewModel::shiftHomeDate,
                                 onResetPrayerDate = masjidViewModel::resetHomeDateToToday,
                                 onNavigateTab = masjidViewModel::selectTab,
+                                isPlayingKahf = quranState.playingSurah == 18 && quranState.isPlayingAudio,
+                                onListenAlKahf = {
+                                    if (quranState.playingSurah == 18) {
+                                        quranViewModel.togglePlayPauseSurah()
+                                    } else {
+                                        quranViewModel.openSurah(18, initialAyah = 1)
+                                        quranViewModel.togglePlayAyah(18, 1)
+                                        quranViewModel.openListeningPage()
+                                    }
+                                },
+                                onMarkJumuahKahfStarted = masjidViewModel::markJumuahKahfStarted,
+                                onToggleJumuahSunnah = masjidViewModel::toggleJumuahSunnah,
+                                onIncrementJumuahSalawat = { weekKey ->
+                                    masjidViewModel.incrementJumuahSalawat(amount = 10, weekKey = weekKey)
+                                },
                                 activeWalkthroughStepId = if (state.onboardingTab == MainTab.HOME) activeWalkthroughStepId else null
                             )
 
@@ -538,6 +553,8 @@ fun AppMainScreen(
             },
             onSelectLeavePrepMinutes = masjidViewModel::setLeaveForMasjidPrepMinutes,
             onToggleMasjidGeofenceDnd = masjidViewModel::setMasjidGeofenceDndEnabled,
+            autoJumuahModeEnabled = state.autoJumuahModeEnabled,
+            onToggleAutoJumuahMode = masjidViewModel::setAutoJumuahModeEnabled,
             onToggleTajwid = masjidViewModel::setTajwidEnabled,
             onToggleSoundEffects = masjidViewModel::setSoundEffectsEnabled,
             onPreviewAdhan = masjidViewModel::downloadAndPreviewAdhan,

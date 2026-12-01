@@ -1,8 +1,53 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/img_masjid_launcher"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 8-pointed Rub el Hizb geometric seal inside 66dp safe zone (27.1..80.9) -->
+    <path
+        android:fillColor="#FF063B2B"
+        android:pathData="M54,27.13 L61.87,35 L73,35 L73,46.13 L80.87,54 L73,61.87 L73,73 L61.87,73 L54,80.87 L46.13,73 L35,73 L35,61.87 L27.13,54 L35,46.13 L35,35 L46.13,35 Z"
+        android:strokeColor="#FFE3BE66"
+        android:strokeLineJoin="miter"
+        android:strokeWidth="2.1" />
+
+    <!-- Subtle inner octagonal hairline accent -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,30.6 L60.6,37.4 L70.6,37.4 L70.6,47.4 L77.4,54 L70.6,60.6 L70.6,70.6 L60.6,70.6 L54,77.4 L47.4,70.6 L37.4,70.6 L37.4,60.6 L30.6,54 L37.4,47.4 L37.4,37.4 L47.4,37.4 Z"
+        android:strokeAlpha="0.35"
+        android:strokeColor="#FFE3BE66"
+        android:strokeWidth="0.9" />
+
+    <!-- Crescent finial in warm gold -->
+    <path
+        android:fillColor="#FFE3BE66"
+        android:pathData="M51.7,37.6 Q54,41.6 56.3,37.6 Q54,39.7 51.7,37.6 Z" />
+
+    <!-- Dome finial stem -->
+    <path
+        android:fillColor="#FFE3BE66"
+        android:pathData="M53.4,40.0 L54.6,40.0 L54.6,42.0 L53.4,42.0 Z" />
+
+    <!-- Crisp Ivory Mosque Dome & Facade with pointed Mihrab doorway cutout -->
+    <path
+        android:fillColor="#FFFAF7F0"
+        android:pathData="M43.5,67.0 L43.5,53.0 L45.0,53.0 C45.0,48.0 50.5,44.5 54.0,41.6 C57.5,44.5 63.0,48.0 63.0,53.0 L64.5,53.0 L64.5,67.0 L57.5,67.0 L57.5,60.2 C57.5,58.0 55.8,56.3 54.0,55.2 C52.2,56.3 50.5,58.0 50.5,60.2 L50.5,67.0 Z" />
+
+    <!-- Left slender minaret -->
+    <path
+        android:fillColor="#FFFAF7F0"
+        android:pathData="M39.2,67.0 L39.2,48.5 L40.9,44.6 L42.6,48.5 L42.6,67.0 Z" />
+
+    <!-- Right slender minaret -->
+    <path
+        android:fillColor="#FFFAF7F0"
+        android:pathData="M65.4,67.0 L65.4,48.5 L67.1,44.6 L68.8,48.5 L68.8,67.0 Z" />
+
+    <!-- Ground plinth -->
+    <path
+        android:fillColor="#FFE3BE66"
+        android:pathData="M38.0,68.2 L70.0,68.2 L70.0,70.0 L38.0,70.0 Z" />
+</vector>

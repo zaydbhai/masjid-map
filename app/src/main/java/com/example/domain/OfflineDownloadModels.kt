@@ -104,7 +104,7 @@ data class OfflineDownloadSelection(
     val includeAreaMap: Boolean = true,
     val includeQuranText: Boolean = true,
     val selectedTafsirIds: Set<String> = QuranTafsirOption.entries.map { it.id }.toSet(),
-    val selectedReciterIds: Set<String> = QuranReciterOption.entries.map { it.id }.toSet(),
+    val selectedReciterIds: Set<String> = emptySet(),
     val includeHadithBooks: Boolean = true,
     val includeAdhanAlerts: Boolean = true
 ) {
@@ -124,6 +124,12 @@ data class OfflineDownloadSelection(
         if (includeHadithBooks && !status.isAllHadithComplete) return true
         if (includeAdhanAlerts && !status.isAllAdhanComplete) return true
         return false
+    }
+
+    companion object {
+        fun allIncludingAudio(): OfflineDownloadSelection = OfflineDownloadSelection(
+            selectedReciterIds = QuranReciterOption.entries.map { it.id }.toSet()
+        )
     }
 }
 

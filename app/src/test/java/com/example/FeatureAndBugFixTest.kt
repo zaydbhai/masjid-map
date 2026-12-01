@@ -127,7 +127,8 @@ class FeatureAndBugFixTest {
     @Test
     fun audioCandidateUrlsProvideMultiBitrateAndEveryAyahMirrorsForAllReciters() {
         assertEquals(17, QuranReciterOption.entries.size)
-        assertEquals(17, OfflineDownloadSelection().selectedReciterIds.size)
+        assertTrue(OfflineDownloadSelection().selectedReciterIds.isEmpty())
+        assertEquals(17, OfflineDownloadSelection.allIncludingAudio().selectedReciterIds.size)
 
         QuranReciterOption.entries.forEach { reciter ->
             val urls = QuranAudioPlayer.buildCandidateAudioUrls(reciter, surahNumber = 1, ayahNumber = 1)
@@ -310,5 +311,122 @@ class FeatureAndBugFixTest {
         assertFalse(fajrMood.gradientColors == maghribMood.gradientColors)
         assertEquals("SCHEDULE PREVIEW", previewMood.phaseLabel)
     }
+
+    @Test
+    fun overpassPrimaryQueryUsesFastIndexedTagsWithoutRegex() {
+        val center = LatLngPoint(24.7136, 46.6753)
+        val primaryQuery = MasjidRepository.buildOverpassQuery(center, radiusMeters = 5_000)
+
+        assertTrue(primaryQuery.contains("[timeout:6]"))
+        assertTrue(primaryQuery.contains("\"amenity\"=\"place_of_worship\""))
+        assertTrue(primaryQuery.contains("\"religion\"=\"muslim\""))
+        assertTrue(primaryQuery.contains("\"building\"=\"mosque\""))
+        assertFalse(
+            "Primary Overpass query must avoid slow unindexed regex filters",
+            primaryQuery.contains("\"name\"~")
+        )
+
+        val fallbackQuery = MasjidRepository.buildOverpassNameFallbackQuery(center, radiusMeters = 5_000)
+        assertTrue(fallbackQuery.contains("\"name\"~"))
+    }
+
+    @Test
+    fun hadithCatalogContainsAll21BooksWithVerifiedRepositoryPaths() {
+        val books = com.example.domain.HadithCatalog.top21Books
+        assertEquals(21, books.size)
+        assertEquals(21, books.map { it.id }.distinct().size)
+        assertEquals((1..21).toList(), books.map { it.rank })
+
+        val byId = books.associateBy { it.id }
+        assertEquals("the_9_books/ahmed", byId["ahmad"]?.ahmedBasetPath)
+        assertEquals("other_books/riyad_assalihin", byId["riyadussalihin"]?.ahmedBasetPath)
+        assertEquals("other_books/mishkat_almasabih", byId["mishkat"]?.ahmedBasetPath)
+        assertEquals("other_books/bulugh_almaram", byId["bulughulmaram"]?.ahmedBasetPath)
+        assertEquals("other_books/aladab_almufrad", byId["adabulmufrad"]?.ahmedBasetPath)
+        assertEquals("other_books/shamail_muhammadiyah", byId["shamail"]?.ahmedBasetPath)
+    }
+
+    @Test
+    fun automaticJumuahWindowTransitionsFromThursdayMaghribThroughFriday() {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 3, 15, 0, 0) // Thursday 15:00
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val thursAfternoon = cal.timeInMillis
+        val thursMaghrib = thursAfternoon + 2 * 3_600_000L // Thursday 17:00
+
+        val beforeMaghrib = com.example.domain.IslamicCalendar.resolveJumuahWindowStatus(
+            nowMillis = thursAfternoon,
+            todayMaghribMillis = thursMaghrib
+        )
+        assertFalse(beforeMaghrib.isActive)
+        assertEquals(com.example.domain.JumuahWindowPhase.NOT_JUMUAH, beforeMaghrib.phase)
+
+        val afterMaghrib = com.example.domain.IslamicCalendar.resolveJumuahWindowStatus(
+            nowMillis = thursMaghrib + 60_000L,
+            todayMaghribMillis = thursMaghrib
+        )
+        assertTrue(afterMaghrib.isActive)
+        assertEquals(com.example.domain.JumuahWindowPhase.THURSDAY_NIGHT_KAHF, afterMaghrib.phase)
+        assertEquals("2026-12-04", afterMaghrib.weekKey)
+
+        cal.set(2026, java.util.Calendar.DECEMBER, 4, 11, 0, 0) // Friday 11:00
+        val friMorning = cal.timeInMillis
+        val friAsr = friMorning + 4 * 3_600_000L // Friday 15:00
+        val friMaghrib = friMorning + 6 * 3_600_000L // Friday 17:00
+
+        val morningStatus = com.example.domain.IslamicCalendar.resolveJumuahWindowStatus(
+            nowMillis = friMorning,
+            todayMaghribMillis = friMaghrib,
+            todayAsrMillis = friAsr
+        )
+        assertTrue(morningStatus.isActive)
+        assertEquals(com.example.domain.JumuahWindowPhase.FRIDAY_PRE_KHUTBAH, morningStatus.phase)
+        assertEquals("2026-12-04", morningStatus.weekKey)
+
+        val acceptanceHour = com.example.domain.IslamicCalendar.resolveJumuahWindowStatus(
+            nowMillis = friAsr + 1_800_000L, // Friday 15:30
+            todayMaghribMillis = friMaghrib,
+            todayAsrMillis = friAsr
+        )
+        assertTrue(acceptanceHour.isActive)
+        assertEquals(com.example.domain.JumuahWindowPhase.FRIDAY_ASR_TO_MAGHRIB, acceptanceHour.phase)
+
+        cal.set(2026, java.util.Calendar.DECEMBER, 5, 10, 0, 0) // Saturday 10:00
+        val saturday = com.example.domain.IslamicCalendar.resolveJumuahWindowStatus(
+            nowMillis = cal.timeInMillis
+        )
+        assertFalse(saturday.isActive)
+    }
+
+    @Test
+    fun androidAutoMediaBrowseAndVoiceSearchWorkCorrectly() {
+        val rootTabs = com.example.car.QuranCarBrowseHelper.rootTabs()
+        assertEquals(4, rootTabs.size)
+        assertTrue(rootTabs.all { it.isBrowsable && !it.isPlayable })
+
+        val jumuahQuick = com.example.car.QuranCarBrowseHelper.childrenFor(
+            parentId = com.example.car.QuranCarBrowseHelper.TAB_QUICK_PLAY,
+            lastReadSurah = 1,
+            lastReadAyah = 1,
+            activeReciter = QuranReciterOption.MISHARY_ALAFASY,
+            bookmarks = emptyList(),
+            isJumuahWindow = true
+        )
+        assertTrue(jumuahQuick.any { it.mediaId == "play_ayah:18:1" && it.title.contains("Jumu'ah") })
+
+        val surahCmd = com.example.car.QuranCarBrowseHelper.resolveVoiceSearch("Play Surah Al-Kahf")
+        assertEquals(com.example.car.CarPlayCommand.PlayAyah(18, 1), surahCmd)
+
+        val juzCmd = com.example.car.QuranCarBrowseHelper.resolveVoiceSearch("Juz 30")
+        assertEquals(com.example.car.CarPlayCommand.PlayAyah(78, 1), juzCmd)
+
+        val kursiCmd = com.example.car.QuranCarBrowseHelper.resolveVoiceSearch("Ayat al-Kursi")
+        assertEquals(com.example.car.CarPlayCommand.PlayAyah(2, 255), kursiCmd)
+
+        val reciterCmd = com.example.car.QuranCarBrowseHelper.resolveVoiceSearch("Sudais")
+        assertEquals(com.example.car.CarPlayCommand.SelectReciter(QuranReciterOption.ABDURRAHMAN_SUDAIS), reciterCmd)
+    }
 }
+
 

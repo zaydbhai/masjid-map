@@ -18,6 +18,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Manages streaming, local offline MP3 caching, and MediaPlayer playback for
@@ -32,11 +33,19 @@ class QuranAudioPlayer(private val context: Context) {
         File(appContext.filesDir, "quran_audio_cache").apply { mkdirs() }
     }
 
+    private val playerLock = Any()
+    private val activeGeneration = AtomicLong(0L)
+
+    @Volatile
     private var mediaPlayer: MediaPlayer? = null
+    @Volatile
     private var prepared = false
 
+    @Volatile
     private var standbyPlayer: MediaPlayer? = null
+    @Volatile
     private var standbyPrepared = false
+    @Volatile
     private var standbyPath: String? = null
 
     fun localAyahFile(reciter: QuranReciterOption, surahNumber: Int, ayahNumber: Int): File {
@@ -346,41 +355,70 @@ class QuranAudioPlayer(private val context: Context) {
      */
     fun prepareNextLocalFile(file: File, speed: Float) {
         if (!file.exists() || file.length() <= MIN_VALID_MP3_BYTES) return
-        if (standbyPath == file.absolutePath && standbyPlayer != null) return
-        releaseStandbyPlayer()
         val path = file.absolutePath
-        standbyPath = path
-        runCatching {
-            val nextMp = MediaPlayer().apply {
-                setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .build()
-                )
-                setDataSource(path)
-                setOnPreparedListener { mp ->
-                    if (standbyPlayer === mp && standbyPath == path) {
-                        standbyPrepared = true
-                        applySpeed(mp, speed)
-                    } else {
-                        runCatching { mp.release() }
+        synchronized(playerLock) {
+            if (standbyPath == path && standbyPlayer != null) return
+            releaseStandbyPlayerLocked()
+            val expectedGen = activeGeneration.get()
+            standbyPath = path
+            runCatching {
+                val nextMp = MediaPlayer().apply {
+                    setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .build()
+                    )
+                    setDataSource(path)
+                    setOnPreparedListener { mp ->
+                        var keep = false
+                        synchronized(playerLock) {
+                            if (activeGeneration.get() == expectedGen &&
+                                standbyPlayer === mp &&
+                                standbyPath == path
+                            ) {
+                                // Keep standby silent and NEVER call setPlaybackParams before start(),
+                                // because MediaPlayer.setPlaybackParams(speed > 0) implicitly starts playback on Android.
+                                runCatching { mp.setVolume(0f, 0f) }
+                                standbyPrepared = true
+                                keep = true
+                            }
+                        }
+                        if (!keep) {
+                            safeTearDownMediaPlayer(mp)
+                        }
                     }
-                }
-                setOnErrorListener { mp, _, _ ->
-                    if (standbyPlayer === mp) {
-                        releaseStandbyPlayer()
-                    } else {
-                        runCatching { mp.release() }
+                    setOnErrorListener { mp, _, _ ->
+                        synchronized(playerLock) {
+                            if (standbyPlayer === mp) {
+                                releaseStandbyPlayerLocked()
+                            } else {
+                                safeTearDownMediaPlayer(mp)
+                            }
+                        }
+                        true
                     }
-                    true
+                    prepareAsync()
                 }
-                prepareAsync()
+                standbyPlayer = nextMp
+            }.onFailure {
+                releaseStandbyPlayerLocked()
             }
-            standbyPlayer = nextMp
-        }.onFailure {
-            releaseStandbyPlayer()
+        }
+    }
+
+    /**
+     * Stops and invalidates any currently active or preparing player immediately so a superseded
+     * track can never finish preparing and overlap, optionally preserving a matching pre-decoded standby player.
+     */
+    fun stopActiveAndInvalidate(preserveStandbyPath: String? = null) {
+        synchronized(playerLock) {
+            activeGeneration.incrementAndGet()
+            stopActiveOnlyLocked()
+            if (preserveStandbyPath == null || standbyPath != preserveStandbyPath) {
+                releaseStandbyPlayerLocked()
+            }
         }
     }
 
@@ -392,149 +430,216 @@ class QuranAudioPlayer(private val context: Context) {
         onError: (String) -> Unit
     ) {
         val targetPath = file.absolutePath
-        val readyStandby = standbyPlayer
-        if (readyStandby != null && standbyPrepared && standbyPath == targetPath) {
-            standbyPlayer = null
-            standbyPrepared = false
-            standbyPath = null
-            stopActiveOnly()
-            try {
-                readyStandby.setOnPreparedListener(null)
-                readyStandby.setOnCompletionListener {
-                    prepared = false
-                    onCompletion()
-                }
-                readyStandby.setOnErrorListener { _, what, extra ->
-                    prepared = false
-                    onError("Audio playback error ($what/$extra)")
-                    true
-                }
-                mediaPlayer = readyStandby
-                prepared = true
-                applySpeed(readyStandby, speed)
-                readyStandby.start()
-                onPrepared(readyStandby.duration.coerceAtLeast(1))
-                return
-            } catch (_: Throwable) {
-                runCatching { readyStandby.release() }
-                mediaPlayer = null
-                prepared = false
-            }
-        }
-
-        stop()
-        try {
-            val player = MediaPlayer().apply {
-                setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .build()
-                )
-                setDataSource(targetPath)
-                setOnPreparedListener { mp ->
+        synchronized(playerLock) {
+            val myGen = activeGeneration.incrementAndGet()
+            val readyStandby = standbyPlayer
+            if (readyStandby != null && standbyPrepared && standbyPath == targetPath) {
+                standbyPlayer = null
+                standbyPrepared = false
+                standbyPath = null
+                stopActiveOnlyLocked()
+                try {
+                    readyStandby.setOnPreparedListener(null)
+                    readyStandby.setOnCompletionListener { mp ->
+                        val isCurrent = synchronized(playerLock) {
+                            val match = activeGeneration.get() == myGen && mediaPlayer === mp
+                            if (match) prepared = false
+                            match
+                        }
+                        if (isCurrent) {
+                            onCompletion()
+                        }
+                    }
+                    readyStandby.setOnErrorListener { mp, what, extra ->
+                        val isCurrent = synchronized(playerLock) {
+                            val match = activeGeneration.get() == myGen && mediaPlayer === mp
+                            if (match) prepared = false
+                            match
+                        }
+                        if (isCurrent) {
+                            onError("Audio playback error ($what/$extra)")
+                        }
+                        true
+                    }
+                    mediaPlayer = readyStandby
                     prepared = true
-                    applySpeed(mp, speed)
-                    mp.start()
-                    onPrepared(mp.duration.coerceAtLeast(1))
-                }
-                setOnCompletionListener {
+                    runCatching { readyStandby.setVolume(1.0f, 1.0f) }
+                    readyStandby.start()
+                    if (speed != 1.0f) {
+                        applySpeed(readyStandby, speed)
+                    }
+                    onPrepared(readyStandby.duration.coerceAtLeast(1))
+                    return
+                } catch (_: Throwable) {
+                    safeTearDownMediaPlayer(readyStandby)
+                    mediaPlayer = null
                     prepared = false
-                    onCompletion()
                 }
-                setOnErrorListener { _, what, extra ->
-                    prepared = false
-                    onError("Audio playback error ($what/$extra)")
-                    true
-                }
-                prepareAsync()
             }
-            mediaPlayer = player
-        } catch (t: Throwable) {
-            prepared = false
-            onError(t.message ?: "Unable to play recitation audio")
+
+            stopActiveOnlyLocked()
+            releaseStandbyPlayerLocked()
+            try {
+                val player = MediaPlayer().apply {
+                    setWakeMode(appContext, PowerManager.PARTIAL_WAKE_LOCK)
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .build()
+                    )
+                    setDataSource(targetPath)
+                    setOnPreparedListener { mp ->
+                        val shouldStart = synchronized(playerLock) {
+                            activeGeneration.get() == myGen && mediaPlayer === mp
+                        }
+                        if (!shouldStart) {
+                            safeTearDownMediaPlayer(mp)
+                            return@setOnPreparedListener
+                        }
+                        var startedDur = 1
+                        val startOk = runCatching {
+                            synchronized(playerLock) {
+                                if (activeGeneration.get() != myGen || mediaPlayer !== mp) {
+                                    throw IllegalStateException("Superseded player")
+                                }
+                                prepared = true
+                                mp.start()
+                                if (speed != 1.0f) {
+                                    applySpeed(mp, speed)
+                                }
+                                startedDur = mp.duration.coerceAtLeast(1)
+                            }
+                        }.isSuccess
+                        if (startOk) {
+                            onPrepared(startedDur)
+                        } else {
+                            safeTearDownMediaPlayer(mp)
+                        }
+                    }
+                    setOnCompletionListener { mp ->
+                        val isCurrent = synchronized(playerLock) {
+                            val match = activeGeneration.get() == myGen && mediaPlayer === mp
+                            if (match) prepared = false
+                            match
+                        }
+                        if (isCurrent) {
+                            onCompletion()
+                        }
+                    }
+                    setOnErrorListener { mp, what, extra ->
+                        val isCurrent = synchronized(playerLock) {
+                            val match = activeGeneration.get() == myGen && mediaPlayer === mp
+                            if (match) prepared = false
+                            match
+                        }
+                        if (isCurrent) {
+                            onError("Audio playback error ($what/$extra)")
+                        } else {
+                            safeTearDownMediaPlayer(mp)
+                        }
+                        true
+                    }
+                    prepareAsync()
+                }
+                mediaPlayer = player
+            } catch (t: Throwable) {
+                prepared = false
+                onError(t.message ?: "Unable to play recitation audio")
+            }
         }
     }
 
     fun pause() {
-        runCatching {
-            val mp = mediaPlayer
-            if (mp != null && prepared && mp.isPlaying) {
-                mp.pause()
+        synchronized(playerLock) {
+            runCatching {
+                val mp = mediaPlayer
+                if (mp != null && prepared && mp.isPlaying) {
+                    mp.pause()
+                }
             }
         }
     }
 
     fun resume(speed: Float) {
-        runCatching {
-            val mp = mediaPlayer
-            if (mp != null && prepared && !mp.isPlaying) {
-                applySpeed(mp, speed)
-                mp.start()
+        synchronized(playerLock) {
+            runCatching {
+                val mp = mediaPlayer
+                if (mp != null && prepared && !mp.isPlaying) {
+                    mp.start()
+                    applySpeed(mp, speed)
+                }
             }
         }
     }
 
     fun setSpeed(speed: Float) {
-        val mp = mediaPlayer
-        if (mp != null && prepared) {
-            applySpeed(mp, speed)
-        }
-        val standby = standbyPlayer
-        if (standby != null && standbyPrepared) {
-            applySpeed(standby, speed)
+        synchronized(playerLock) {
+            val mp = mediaPlayer
+            if (mp != null && prepared && mp.isPlaying) {
+                applySpeed(mp, speed)
+            }
         }
     }
 
     fun seekTo(positionMs: Int) {
-        val mp = mediaPlayer ?: return
-        if (!prepared) return
-        runCatching {
-            val dur = mp.duration.coerceAtLeast(0)
-            mp.seekTo(positionMs.coerceIn(0, dur))
+        synchronized(playerLock) {
+            val mp = mediaPlayer ?: return
+            if (!prepared) return
+            runCatching {
+                val dur = mp.duration.coerceAtLeast(0)
+                mp.seekTo(positionMs.coerceIn(0, dur))
+            }
         }
     }
 
-    fun isPlaying(): Boolean = runCatching {
-        mediaPlayer?.isPlaying == true
-    }.getOrDefault(false)
+    fun isPlaying(): Boolean = synchronized(playerLock) {
+        runCatching { mediaPlayer?.isPlaying == true }.getOrDefault(false)
+    }
 
-    fun currentPositionMs(): Int = runCatching {
-        if (prepared) mediaPlayer?.currentPosition ?: 0 else 0
-    }.getOrDefault(0)
+    fun currentPositionMs(): Int = synchronized(playerLock) {
+        runCatching { if (prepared) mediaPlayer?.currentPosition ?: 0 else 0 }.getOrDefault(0)
+    }
 
-    fun durationMs(): Int = runCatching {
-        if (prepared) mediaPlayer?.duration ?: 0 else 0
-    }.getOrDefault(0)
+    fun durationMs(): Int = synchronized(playerLock) {
+        runCatching { if (prepared) mediaPlayer?.duration ?: 0 else 0 }.getOrDefault(0)
+    }
 
-    private fun stopActiveOnly() {
+    private fun safeTearDownMediaPlayer(mp: MediaPlayer) {
+        runCatching { mp.setVolume(0f, 0f) }
+        runCatching { mp.setOnPreparedListener(null) }
+        runCatching { mp.setOnCompletionListener(null) }
+        runCatching { mp.setOnErrorListener(null) }
+        runCatching { if (mp.isPlaying) mp.stop() }
+        runCatching { mp.reset() }
+        runCatching { mp.release() }
+    }
+
+    private fun stopActiveOnlyLocked() {
         prepared = false
         val old = mediaPlayer
         mediaPlayer = null
         if (old != null) {
-            runCatching {
-                if (old.isPlaying) old.stop()
-            }
-            runCatching { old.reset() }
-            runCatching { old.release() }
+            safeTearDownMediaPlayer(old)
         }
     }
 
-    private fun releaseStandbyPlayer() {
+    private fun releaseStandbyPlayerLocked() {
         standbyPrepared = false
         standbyPath = null
         val old = standbyPlayer
         standbyPlayer = null
         if (old != null) {
-            runCatching { old.reset() }
-            runCatching { old.release() }
+            safeTearDownMediaPlayer(old)
         }
     }
 
     fun stop() {
-        stopActiveOnly()
-        releaseStandbyPlayer()
+        synchronized(playerLock) {
+            activeGeneration.incrementAndGet()
+            stopActiveOnlyLocked()
+            releaseStandbyPlayerLocked()
+        }
     }
 
     fun release() {
@@ -543,14 +648,19 @@ class QuranAudioPlayer(private val context: Context) {
 
     fun setVolumeDuck(ducked: Boolean) {
         val vol = if (ducked) 0.25f else 1.0f
-        runCatching { mediaPlayer?.setVolume(vol, vol) }
+        synchronized(playerLock) {
+            runCatching { mediaPlayer?.setVolume(vol, vol) }
+        }
     }
 
     private fun applySpeed(mp: MediaPlayer, speed: Float) {
         runCatching {
+            val target = speed.coerceIn(0.5f, 2.0f)
             val params = mp.playbackParams
-            params.speed = speed.coerceIn(0.5f, 2.0f)
-            mp.playbackParams = params
+            if (kotlin.math.abs(params.speed - target) > 0.01f) {
+                params.speed = target
+                mp.playbackParams = params
+            }
         }
     }
 

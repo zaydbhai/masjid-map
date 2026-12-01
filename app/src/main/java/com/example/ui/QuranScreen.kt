@@ -1735,12 +1735,15 @@ private fun SurahReaderView(
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         tokens.forEach { token ->
-                                            val analysis = QuranTajwidEngine.analyzeArabicWordOffline(
-                                                word = token.surfaceWord,
-                                                wordIndex = token.wordIndex,
-                                                apiGloss = wbwPairs.getOrNull(token.wordIndex)?.first
-                                                    ?.takeIf { it.isNotBlank() }
-                                            )
+                                            val apiGloss = wbwPairs.getOrNull(token.wordIndex)?.first
+                                                ?.takeIf { it.isNotBlank() }
+                                            val analysis = remember(token.surfaceWord, token.wordIndex, apiGloss) {
+                                                QuranTajwidEngine.analyzeArabicWordOffline(
+                                                    word = token.surfaceWord,
+                                                    wordIndex = token.wordIndex,
+                                                    apiGloss = apiGloss
+                                                )
+                                            }
                                             val gloss = analysis.contextualGloss ?: analysis.coreMeaning
                                             Surface(
                                                 shape = RoundedCornerShape(10.dp),

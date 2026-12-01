@@ -100,7 +100,7 @@ object HadithCatalog {
             category = HadithBookCategory.PRIMARY_SUNAN,
             description = "Monumental encyclopedic collection organized by Companion.",
             sourceType = HadithSourceType.AHMED_BASET_BOOK,
-            ahmedBasetPath = "the_9_books/ahmad"
+            ahmedBasetPath = "the_9_books/ahmed"
         ),
         HadithBookInfo(
             id = "darimi",
@@ -122,7 +122,7 @@ object HadithCatalog {
             category = HadithBookCategory.VIRTUES_AND_ADHKAR,
             description = "The Gardens of the Righteous — ethics, devotion, and character.",
             sourceType = HadithSourceType.AHMED_BASET_BOOK,
-            ahmedBasetPath = "other_books/riyadussalihin"
+            ahmedBasetPath = "other_books/riyad_assalihin"
         ),
         HadithBookInfo(
             id = "mishkat",
@@ -133,7 +133,7 @@ object HadithCatalog {
             category = HadithBookCategory.PRIMARY_SUNAN,
             description = "Comprehensive classical manual of faith, worship, and conduct.",
             sourceType = HadithSourceType.AHMED_BASET_BOOK,
-            ahmedBasetPath = "other_books/mishkat"
+            ahmedBasetPath = "other_books/mishkat_almasabih"
         ),
         HadithBookInfo(
             id = "bulughulmaram",
@@ -144,7 +144,7 @@ object HadithCatalog {
             category = HadithBookCategory.PRIMARY_SUNAN,
             description = "Essential hadith evidences for Islamic jurisprudence.",
             sourceType = HadithSourceType.AHMED_BASET_BOOK,
-            ahmedBasetPath = "other_books/bulughulmaram"
+            ahmedBasetPath = "other_books/bulugh_almaram"
         ),
         HadithBookInfo(
             id = "adabulmufrad",
@@ -155,7 +155,7 @@ object HadithCatalog {
             category = HadithBookCategory.VIRTUES_AND_ADHKAR,
             description = "Dedicated collection on Islamic manners, family, and kindness.",
             sourceType = HadithSourceType.AHMED_BASET_BOOK,
-            ahmedBasetPath = "other_books/adabulmufrad"
+            ahmedBasetPath = "other_books/aladab_almufrad"
         ),
         HadithBookInfo(
             id = "shamail",
@@ -166,7 +166,7 @@ object HadithCatalog {
             category = HadithBookCategory.VIRTUES_AND_ADHKAR,
             description = "The noble character, appearance, and daily habits of the Prophet ﷺ.",
             sourceType = HadithSourceType.AHMED_BASET_BOOK,
-            ahmedBasetPath = "other_books/shamail"
+            ahmedBasetPath = "other_books/shamail_muhammadiyah"
         ),
         HadithBookInfo(
             id = "nawawi40",

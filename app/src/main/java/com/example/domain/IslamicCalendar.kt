@@ -107,6 +107,82 @@ object IslamicCalendar {
         return cal.get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY
     }
 
+    fun fridayWeekKey(nowMillis: Long = System.currentTimeMillis()): String {
+        val cal = Calendar.getInstance().apply { timeInMillis = nowMillis }
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val deltaDays = when (dow) {
+            Calendar.THURSDAY -> 1
+            Calendar.FRIDAY -> 0
+            Calendar.SATURDAY -> -1
+            else -> Calendar.FRIDAY - dow
+        }
+        cal.add(Calendar.DAY_OF_YEAR, deltaDays)
+        val y = cal.get(Calendar.YEAR)
+        val m = (cal.get(Calendar.MONTH) + 1).toString().padStart(2, '0')
+        val d = cal.get(Calendar.DAY_OF_MONTH).toString().padStart(2, '0')
+        return "$y-$m-$d"
+    }
+
+    fun resolveJumuahWindowStatus(
+        nowMillis: Long = System.currentTimeMillis(),
+        todayMaghribMillis: Long? = null,
+        todayAsrMillis: Long? = null,
+        targetDayOffsetDays: Int = 0
+    ): JumuahWindowStatus {
+        val targetMillis = nowMillis + targetDayOffsetDays * 86_400_000L
+        val targetCal = Calendar.getInstance().apply { timeInMillis = targetMillis }
+        val targetDow = targetCal.get(Calendar.DAY_OF_WEEK)
+
+        if (targetDayOffsetDays == 0 && targetDow == Calendar.THURSDAY) {
+            val isPostMaghrib = todayMaghribMillis != null && nowMillis >= todayMaghribMillis
+            if (isPostMaghrib) {
+                return JumuahWindowStatus(
+                    phase = JumuahWindowPhase.THURSDAY_NIGHT_KAHF,
+                    isActive = true,
+                    badgeLabel = "Jumu'ah Eve",
+                    headline = "Night of Jumu'ah · Sunnah Window",
+                    subtitle = "Maghrib has entered — begin Surah Al-Kahf & abundant Salawat.",
+                    weekKey = fridayWeekKey(nowMillis)
+                )
+            }
+        }
+
+        if (targetDow == Calendar.FRIDAY) {
+            val inAcceptanceHour = targetDayOffsetDays == 0 &&
+                todayAsrMillis != null &&
+                todayMaghribMillis != null &&
+                nowMillis in todayAsrMillis until todayMaghribMillis
+            return if (inAcceptanceHour) {
+                JumuahWindowStatus(
+                    phase = JumuahWindowPhase.FRIDAY_ASR_TO_MAGHRIB,
+                    isActive = true,
+                    badgeLabel = "Hour of Acceptance",
+                    headline = "Jumu'ah · Final Hour Before Maghrib",
+                    subtitle = "Sa'at al-Istijabah — prioritize sincere du'a and Salawat.",
+                    weekKey = fridayWeekKey(targetMillis)
+                )
+            } else {
+                JumuahWindowStatus(
+                    phase = JumuahWindowPhase.FRIDAY_PRE_KHUTBAH,
+                    isActive = true,
+                    badgeLabel = "Jumu'ah Mubarak",
+                    headline = "Blessed Friday · Jumu'ah Mode",
+                    subtitle = "Ghusl, early arrival, Surah Al-Kahf & Salawat upon the Prophet ﷺ.",
+                    weekKey = fridayWeekKey(targetMillis)
+                )
+            }
+        }
+
+        return JumuahWindowStatus(
+            phase = JumuahWindowPhase.NOT_JUMUAH,
+            isActive = false,
+            badgeLabel = "",
+            headline = "",
+            subtitle = "",
+            weekKey = fridayWeekKey(targetMillis)
+        )
+    }
+
     fun upcomingEvents(today: HijriDate = todayHijri()): List<IslamicEventCountdown> {
         val whiteDayTarget = when {
             today.day <= 13 -> HijriDate(today.year, today.month, 13)
@@ -156,3 +232,37 @@ object IslamicCalendar {
         return (toLinearDays(to) - toLinearDays(from)).coerceAtLeast(0)
     }
 }
+
+enum class JumuahWindowPhase {
+    NOT_JUMUAH,
+    THURSDAY_NIGHT_KAHF,
+    FRIDAY_PRE_KHUTBAH,
+    FRIDAY_ASR_TO_MAGHRIB
+}
+
+data class JumuahWindowStatus(
+    val phase: JumuahWindowPhase,
+    val isActive: Boolean,
+    val badgeLabel: String,
+    val headline: String,
+    val subtitle: String,
+    val weekKey: String
+)
+
+enum class JumuahSunnahItem(val id: String, val label: String) {
+    GHUSL("ghusl", "Ghusl"),
+    KAHF("kahf", "Al-Kahf"),
+    EARLY_MASJID("early", "Early"),
+    SALAWAT("salawat", "Salawat"),
+    DUA_HOUR("dua", "Du'a Hour")
+}
+
+data class JumuahChecklistState(
+    val weekKey: String = "",
+    val completedIds: Set<String> = emptySet(),
+    val salawatCount: Int = 0
+) {
+    val completedCount: Int
+        get() = completedIds.size
+}
+

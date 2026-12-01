@@ -7,6 +7,11 @@ import com.example.domain.HadithChapter
 import com.example.domain.HadithEntry
 import com.example.domain.HadithSourceType
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import org.json.JSONArray
@@ -34,9 +39,10 @@ class HadithRepository(private val context: Context) {
                 File(cacheDir, "ahmed_${book.id}.json").let { it.exists() && it.length() > 100L }
             HadithSourceType.HISN_MUSLIM_JSON ->
                 File(cacheDir, "hisn_en.json").let { it.exists() && it.length() > 100L }
-            HadithSourceType.FAWAZ_SECTIONS,
-            HadithSourceType.HADEETH_ENC ->
+            HadithSourceType.FAWAZ_SECTIONS ->
                 File(cacheDir, "book_complete_${book.id}.flag").exists()
+            HadithSourceType.HADEETH_ENC ->
+                File(cacheDir, "book_complete_v2_${book.id}.flag").exists()
         }
     }
 
@@ -72,17 +78,17 @@ class HadithRepository(private val context: Context) {
                 downloadFawazFullBook(book, onSubProgress)
             }
             HadithSourceType.HADEETH_ENC -> {
-                val chapters = getChapters(book)
+                val chapters = getHadeethEncChapters(book)
                 var totalEntries = 0
                 val chTotal = chapters.size.coerceAtLeast(1)
                 chapters.forEachIndexed { idx, ch ->
-                    totalEntries += getHadithsForChapter(book, ch).size
+                    totalEntries += getHadeethEncEntries(book, ch).size
                     onSubProgress(((idx + 1).toFloat() / chTotal).coerceIn(0f, 1f))
                 }
                 if (totalEntries == 0) {
                     throw IllegalStateException("Could not download ${book.titleEnglish} right now. Please try again when online.")
                 }
-                File(cacheDir, "book_complete_${book.id}.flag").writeText("1")
+                File(cacheDir, "book_complete_v2_${book.id}.flag").writeText("1")
             }
         }
     }
@@ -243,14 +249,7 @@ class HadithRepository(private val context: Context) {
             HadithSourceType.FAWAZ_SECTIONS -> getFawazChapters(book)
             HadithSourceType.AHMED_BASET_BOOK -> getAhmedBasetChapters(book)
             HadithSourceType.HISN_MUSLIM_JSON -> getHisnChapters()
-            HadithSourceType.HADEETH_ENC -> listOf(
-                HadithChapter(
-                    id = book.hadeethEncCategoryId ?: "1",
-                    numberLabel = "1",
-                    titleEnglish = book.titleEnglish,
-                    titleArabic = book.titleArabic
-                )
-            )
+            HadithSourceType.HADEETH_ENC -> getHadeethEncChapters(book)
         }
     }
 
@@ -339,7 +338,9 @@ class HadithRepository(private val context: Context) {
         }
         val body = fetchHttpString(
             "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/info.min.json",
-            "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/info.json"
+            "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/info.json",
+            "https://raw.githubusercontent.com/fawazahmed0/hadith-api/1/info.min.json",
+            "https://raw.githubusercontent.com/fawazahmed0/hadith-api/1/info.json"
         )
         cacheFile.writeText(body)
         return JSONObject(body)
@@ -351,14 +352,23 @@ class HadithRepository(private val context: Context) {
         val bookObj = info.optJSONObject(slug) ?: return emptyList()
         val metadata = bookObj.optJSONObject("metadata") ?: return emptyList()
         val sectionsObj = metadata.optJSONObject("sections") ?: JSONObject()
+        val sectionDetailsObj = metadata.optJSONObject("section_details")
 
         val chapters = mutableListOf<HadithChapter>()
         val keys = sectionsObj.keys()
         while (keys.hasNext()) {
             val secKey = keys.next()
             val secTitle = sectionsObj.optString(secKey).trim()
-            if (secKey == "0" && secTitle.isBlank()) continue
-            val label = secTitle.ifBlank { "Chapter $secKey" }
+            val detail = sectionDetailsObj?.optJSONObject(secKey)
+            val hasNarrationsInDetail = detail == null ||
+                detail.optDouble("hadithnumber_last", 1.0) > 0.0 ||
+                detail.optDouble("arabicnumber_last", 0.0) > 0.0
+            if (secKey == "0" && secTitle.isBlank() && !hasNarrationsInDetail) continue
+            val label = when {
+                secTitle.isNotBlank() -> secTitle
+                secKey == "0" -> "Introduction & Additional Narrations"
+                else -> "Chapter $secKey"
+            }
             chapters.add(
                 HadithChapter(
                     id = secKey,
@@ -387,7 +397,9 @@ class HadithRepository(private val context: Context) {
             fetchCachedOrNetwork(
                 "fawaz_eng_${slug}_all.json",
                 "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/eng-$slug.min.json",
-                "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/eng-$slug.json"
+                "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/eng-$slug.json",
+                "https://raw.githubusercontent.com/fawazahmed0/hadith-api/1/editions/eng-$slug.min.json",
+                "https://raw.githubusercontent.com/fawazahmed0/hadith-api/1/editions/eng-$slug.json"
             )
         } else {
             val sectionCache = File(cacheDir, "fawaz_eng_${slug}_${chapter.id}.json")
@@ -398,7 +410,9 @@ class HadithRepository(private val context: Context) {
                 fetchCachedOrNetwork(
                     sectionCache.name,
                     "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/eng-$slug/sections/${chapter.id}.min.json",
-                    "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/eng-$slug/sections/${chapter.id}.json"
+                    "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/eng-$slug/sections/${chapter.id}.json",
+                    "https://raw.githubusercontent.com/fawazahmed0/hadith-api/1/editions/eng-$slug/sections/${chapter.id}.min.json",
+                    "https://raw.githubusercontent.com/fawazahmed0/hadith-api/1/editions/eng-$slug/sections/${chapter.id}.json"
                 )
             }
         }
@@ -408,7 +422,9 @@ class HadithRepository(private val context: Context) {
                 fetchCachedOrNetwork(
                     "fawaz_ara_${slug}_all.json",
                     "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-$slug.min.json",
-                    "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-$slug.json"
+                    "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-$slug.json",
+                    "https://raw.githubusercontent.com/fawazahmed0/hadith-api/1/editions/ara-$slug.min.json",
+                    "https://raw.githubusercontent.com/fawazahmed0/hadith-api/1/editions/ara-$slug.json"
                 )
             } else {
                 val araSectionCache = File(cacheDir, "fawaz_ara_${slug}_${chapter.id}.json")
@@ -419,7 +435,9 @@ class HadithRepository(private val context: Context) {
                     fetchCachedOrNetwork(
                         araSectionCache.name,
                         "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-$slug/sections/${chapter.id}.min.json",
-                        "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-$slug/sections/${chapter.id}.json"
+                        "https://cdn.jsdelivr.net/gh/fawazahmed0/hadith-api@1/editions/ara-$slug/sections/${chapter.id}.json",
+                        "https://raw.githubusercontent.com/fawazahmed0/hadith-api/1/editions/ara-$slug/sections/${chapter.id}.min.json",
+                        "https://raw.githubusercontent.com/fawazahmed0/hadith-api/1/editions/ara-$slug/sections/${chapter.id}.json"
                     )
                 }
             }
@@ -438,8 +456,12 @@ class HadithRepository(private val context: Context) {
         for (i in 0 until engArr.length()) {
             val obj = engArr.getJSONObject(i)
             val num = obj.opt("hadithnumber")?.toString() ?: "${i + 1}"
-            val text = obj.optString("text").trim()
-            if (text.isBlank()) continue
+            val rawText = obj.optString("text").trim()
+            val arabicText = araMap[num].orEmpty()
+            if (rawText.isBlank() && arabicText.isBlank()) continue
+            val text = rawText.ifBlank {
+                "Arabic chain/matn narration (English translation grouped with adjacent narration in edition)."
+            }
             val gradesArr = obj.optJSONArray("grades")
             val gradeStr = if (gradesArr != null && gradesArr.length() > 0) {
                 gradesArr.getJSONObject(0).optString("grade").takeIf { it.isNotBlank() }
@@ -452,7 +474,7 @@ class HadithRepository(private val context: Context) {
                     numberLabel = "Hadith $num",
                     bookTitle = book.titleEnglish,
                     chapterTitle = chapter.titleEnglish,
-                    arabicText = araMap[num].orEmpty(),
+                    arabicText = arabicText,
                     narrator = "",
                     englishText = text,
                     grade = gradeStr,
@@ -614,51 +636,86 @@ class HadithRepository(private val context: Context) {
         return emptyList()
     }
 
-    // ---- 4. HadeethEnc API v1 (Books 19-21) ----
+    // ---- 4. HadeethEnc API v1 (Books 19-21: full multi-page paginated collections) ----
 
-    private fun getHadeethEncEntries(book: HadithBookInfo, chapter: HadithChapter): List<HadithEntry> {
-        val catId = book.hadeethEncCategoryId ?: chapter.id
+    private fun getHadeethEncChapters(book: HadithBookInfo): List<HadithChapter> {
+        val catId = book.hadeethEncCategoryId ?: "1"
+        val firstRaw = fetchCachedOrNetwork(
+            "hadeethenc_cat_${catId}_page50_1.json",
+            "https://hadeethenc.com/api/v1/hadeeths/list/?language=en&category_id=$catId&page=1&per_page=$HADEETH_ENC_PAGE_SIZE"
+        )
+        val root = JSONObject(firstRaw)
+        val meta = root.optJSONObject("meta")
+        val lastPage = meta?.optInt("last_page", 1)?.coerceAtLeast(1) ?: 1
+        val totalItems = meta?.optInt("total_items", root.optJSONArray("data")?.length() ?: 0) ?: 0
+        return (1..lastPage).map { pageNum ->
+            val startIdx = ((pageNum - 1) * HADEETH_ENC_PAGE_SIZE) + 1
+            val endIdx = if (totalItems > 0) minOf(pageNum * HADEETH_ENC_PAGE_SIZE, totalItems) else pageNum * HADEETH_ENC_PAGE_SIZE
+            HadithChapter(
+                id = pageNum.toString(),
+                numberLabel = pageNum.toString(),
+                titleEnglish = if (lastPage == 1) {
+                    "${book.titleEnglish} ($totalItems Hadiths)"
+                } else {
+                    "Part $pageNum · Hadiths $startIdx–$endIdx"
+                },
+                titleArabic = book.titleArabic
+            )
+        }
+    }
+
+    private suspend fun getHadeethEncEntries(book: HadithBookInfo, chapter: HadithChapter): List<HadithEntry> {
+        val catId = book.hadeethEncCategoryId ?: "1"
+        val pageNum = chapter.id.toIntOrNull()?.coerceAtLeast(1) ?: 1
         val listRaw = fetchCachedOrNetwork(
-            "hadeethenc_cat_${catId}_p1.json",
-            "https://hadeethenc.com/api/v1/hadeeths/list/?language=en&category_id=$catId&page=1&per_page=20"
+            "hadeethenc_cat_${catId}_page50_${pageNum}.json",
+            "https://hadeethenc.com/api/v1/hadeeths/list/?language=en&category_id=$catId&page=$pageNum&per_page=$HADEETH_ENC_PAGE_SIZE"
         )
         val dataArr = JSONObject(listRaw).optJSONArray("data") ?: return emptyList()
-        val result = ArrayList<HadithEntry>()
-        val limit = minOf(dataArr.length(), 15)
-        for (i in 0 until limit) {
-            val summary = dataArr.getJSONObject(i)
-            val hId = summary.optString("id")
-            if (hId.isBlank()) continue
-            runCatching {
-                val enRaw = fetchCachedOrNetwork(
-                    "hadeethenc_en_$hId.json",
-                    "https://hadeethenc.com/api/v1/hadeeths/one/?language=en&id=$hId"
-                )
-                val enObj = JSONObject(enRaw)
-                val arObj = runCatching {
-                    val arRaw = fetchCachedOrNetwork(
-                        "hadeethenc_ar_$hId.json",
-                        "https://hadeethenc.com/api/v1/hadeeths/one/?language=ar&id=$hId"
-                    )
-                    JSONObject(arRaw)
-                }.getOrNull()
-
-                result.add(
-                    HadithEntry(
-                        id = "henc_$hId",
-                        numberLabel = "Hadith #$hId",
-                        bookTitle = book.titleEnglish,
-                        chapterTitle = enObj.optString("title").ifBlank { chapter.titleEnglish },
-                        arabicText = arObj?.optString("hadeeth")?.trim().orEmpty(),
-                        narrator = "",
-                        englishText = enObj.optString("hadeeth").trim(),
-                        grade = enObj.optString("grade").takeIf { it.isNotBlank() },
-                        reference = enObj.optString("attribution").ifBlank { "HadeethEnc #$hId" }
-                    )
-                )
-            }
+        val ids = (0 until dataArr.length()).mapNotNull { idx ->
+            dataArr.getJSONObject(idx).optString("id").takeIf { it.isNotBlank() }
         }
-        return result
+        val semaphore = Semaphore(10)
+        return coroutineScope {
+            ids.mapIndexed { orderIdx, hId ->
+                async(Dispatchers.IO) {
+                    semaphore.withPermit {
+                        orderIdx to runCatching {
+                            val enRaw = fetchCachedOrNetwork(
+                                "hadeethenc_en_$hId.json",
+                                "https://hadeethenc.com/api/v1/hadeeths/one/?language=en&id=$hId"
+                            )
+                            val enObj = JSONObject(enRaw)
+                            val arObj = runCatching {
+                                val arRaw = fetchCachedOrNetwork(
+                                    "hadeethenc_ar_$hId.json",
+                                    "https://hadeethenc.com/api/v1/hadeeths/one/?language=ar&id=$hId"
+                                )
+                                JSONObject(arRaw)
+                            }.getOrNull()
+
+                            HadithEntry(
+                                id = "henc_$hId",
+                                numberLabel = "Hadith #$hId",
+                                bookTitle = book.titleEnglish,
+                                chapterTitle = enObj.optString("title").ifBlank { chapter.titleEnglish },
+                                arabicText = arObj?.optString("hadeeth")?.trim().orEmpty(),
+                                narrator = "",
+                                englishText = enObj.optString("hadeeth").trim(),
+                                grade = enObj.optString("grade").takeIf { it.isNotBlank() },
+                                reference = enObj.optString("attribution").ifBlank { "HadeethEnc #$hId" }
+                            )
+                        }.getOrNull()
+                    }
+                }
+            }.awaitAll()
+                .sortedBy { it.first }
+                .mapNotNull { it.second }
+        }
+    }
+
+    companion object {
+        private const val HADEETH_ENC_PAGE_SIZE = 50
     }
 
     private fun downloadFileToCache(
